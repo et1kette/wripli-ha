@@ -1,0 +1,17 @@
+{
+  "domain": "wripli",
+  "name": "Wripli",
+  "categories": [
+    "water.water_treatment"
+  ],
+  "codeowners": [
+    "@et1kette"
+  ],
+  "config_flow": true,
+  "documentation": "https://github.com/et1kette/wripli-ha",
+  "integration_type": "hub",
+  "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/et1kette/wripli-ha/issues",
+  "requirements": [],
+  "version": "0.1.0"
+}
