@@ -7,8 +7,8 @@ https://github.com/et1kette/wripli-ha
 
 from typing import TYPE_CHECKING
 
-from homeassistant.const import CONF_PASSWORD, CONF_USERNAME, Platform
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.const import CONF_EMAIL, CONF_PASSWORD, Platform
+from homeassistant.helpers.aiohttp_client import async_create_clientsession
 import homeassistant.helpers.config_validation as cv
 from homeassistant.loader import async_get_loaded_integration
 
@@ -26,9 +26,6 @@ if TYPE_CHECKING:
 PLATFORMS: list[Platform] = [
     Platform.BINARY_SENSOR,
     Platform.BUTTON,
-    Platform.FAN,
-    Platform.NUMBER,
-    Platform.SELECT,
     Platform.SENSOR,
     Platform.SWITCH,
 ]
@@ -53,10 +50,11 @@ async def async_setup_entry(
     entry: WripliConfigEntry,
 ) -> None:
     """Set up a config entry: fetch the first data, then forward every platform."""
+    # A session of its own: the portal keeps the login in a cookie, which must not leak between accounts.
     client = WripliApiClient(
-        username=entry.data[CONF_USERNAME],
+        email=entry.data[CONF_EMAIL],
         password=entry.data[CONF_PASSWORD],
-        session=async_get_clientsession(hass),
+        session=async_create_clientsession(hass),
     )
 
     coordinator = WripliDataUpdateCoordinator(hass, entry)

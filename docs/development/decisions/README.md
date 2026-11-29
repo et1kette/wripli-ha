@@ -7,7 +7,9 @@ How to write one: the `blueprint-decisions` skill, `references/decision-records.
 
 ## In force
 
-None yet.
+| Record                                                      | Decision                                                                  | Rule                                              |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------- | ------------------------------------------------- |
+| [20261129-own-portal-client](20261129-own-portal-client.md) | Read the Wripli web portal with an own client, polling every five minutes | `.agents/instructions/wripli.api.instructions.md` |
 
 ## History
 

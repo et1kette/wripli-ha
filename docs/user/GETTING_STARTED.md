@@ -5,7 +5,7 @@ This guide will help you install and set up the Wripli custom integration for Ho
 ## Prerequisites
 
 - Home Assistant 2026.11.0 or newer
-- Network connectivity to [external service/device]
+- A Wripli account with at least one system, and internet access from Home Assistant to [wripli.com](https://wripli.com/)
 
 ## Installation
 
@@ -44,127 +44,68 @@ After installation, add the integration:
 3. Search for "Wripli"
 4. Follow the configuration steps:
 
-### Step 1: Connection Information
+Enter the account you use in the Wripli app or on wripli.com:
 
-Enter the required connection details:
+- **Email:** the email address you sign in to Wripli with
+- **Password:** your Wripli password
 
-- **Host/IP Address:** The hostname or IP address of your device/service
-- **API Key/Token:** Your authentication credentials (if applicable)
-- **Port:** Connection port (default: 8080)
-
-Click **Submit** to test the connection.
-
-### Step 2: Configuration Options
-
-Configure optional settings:
-
-- **Name:** Friendly name for this integration instance
-
-Click **Submit** to complete setup.
+Click **Submit**. The integration signs in to check the details, then adds every system on the account.
 
 ## What Gets Created
 
-After successful setup, the integration creates:
-
 ### Devices
 
-- **Device Name:** Main device representing your connected service/hardware
-  - Model information
-  - Software version
-  - Configuration URL (link to device web interface)
+Each water treatment system on your Wripli account becomes a device, named as in the Wripli portal, with its model
+and a link to wripli.com.
 
 ### Entities
 
-The following entities are automatically created:
+For a system named "Home":
 
 #### Sensors
 
-- `sensor.<device_name>_<sensor_name>` - Descriptive sensor measurements
-- More sensors as applicable to your setup
+- `sensor.home_current_flow` - current flow, in gallons per minute
+- `sensor.home_water_used_today` - gallons used today, updated hourly by the portal
+- `sensor.home_peak_flow_last_7_days` - the highest flow of the past week
+- `sensor.home_capacity_remaining` - gallons left before the next regeneration
+- `sensor.home_days_until_regeneration` - the portal's countdown to the next regeneration
+- `sensor.home_errors` - the number of errors the portal reports (diagnostic)
+- `sensor.home_wifi_network` - the WiFi network the system uses (diagnostic, disabled by default)
 
-#### Binary Sensors
+#### Binary Sensor
 
-- `binary_sensor.<device_name>_<sensor_name>` - On/off status indicators
+- `binary_sensor.home_problem` - on while the portal reports errors
 
-#### Switches
+#### Switch
 
-- `switch.<device_name>_<switch_name>` - Controllable on/off switches
+- `switch.home_vacation_mode` - vacation mode
 
-#### Other Platforms
+#### Buttons
 
-Additional entities may be created depending on your device capabilities.
+- `button.home_regenerate_now` - start a regeneration immediately
+- `button.home_silence_alarms` - silence the system's alarms
 
 ## First Steps
 
-### Dashboard Cards
-
-Add entities to your dashboard:
-
-1. Go to your dashboard
-2. Click **Edit Dashboard** → **Add Card**
-3. Choose card type (e.g., "Entities", "Glance")
-4. Select entities from "Wripli"
-
-Example entities card:
-
-```yaml
-type: entities
-title: Wripli
-entities:
-  - sensor.device_name_sensor
-  - binary_sensor.device_name_connectivity
-  - switch.device_name_switch
-```
-
-### Automations
-
-Use the integration in automations:
-
-**Example - Trigger on sensor change:**
-
-```yaml
-automation:
-  - alias: "React to sensor value"
-    trigger:
-      - trigger: state
-        entity_id: sensor.device_name_sensor
-    action:
-      - action: notify.notify
-        data:
-          message: "Sensor changed to {{ trigger.to_state.state }}"
-```
-
-**Example - Control switch based on time:**
-
-```yaml
-automation:
-  - alias: "Turn on in morning"
-    trigger:
-      - trigger: time
-        at: "07:00:00"
-    action:
-      - action: switch.turn_on
-        target:
-          entity_id: switch.device_name_switch
-```
+Add the entities to a dashboard (**Edit Dashboard** → **Add Card** → **Entities**), and see
+[EXAMPLES.md](./EXAMPLES.md) for automations such as a problem notification or a night-time leak warning.
 
 ## Troubleshooting
 
 ### Connection Failed
 
-If setup fails with connection errors:
+If setup fails:
 
-1. Verify the host/IP address is correct and reachable
-2. Check that the API key/token is valid
-3. Ensure no firewall is blocking the connection
-4. Check Home Assistant logs for detailed error messages
+1. Sign in at [wripli.com](https://wripli.com/) with the same email address and password
+2. Check that Home Assistant can reach the internet
+3. Check Home Assistant logs for detailed error messages
 
 ### Entities Not Updating
 
 If entities show "Unavailable" or don't update:
 
-1. Check that the device/service is online
-2. Verify API credentials haven't expired
+1. Check that your system shows current values at [wripli.com](https://wripli.com/)
+2. If Home Assistant asks you to sign in again, enter your current Wripli password
 3. Review logs: **Settings** → **System** → **Logs**
 4. Try reloading the integration
 

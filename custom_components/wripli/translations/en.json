@@ -2,141 +2,110 @@
   "config": {
     "step": {
       "user": {
-        "description": "If you need help with the configuration have a look at the [documentation]({documentation_url}).",
+        "description": "Sign in with the account you use for the Wripli app or wripli.com. If you need help, see the [documentation]({documentation_url}).",
         "data": {
-          "username": "Username",
+          "email": "Email",
           "password": "Password"
         },
         "data_description": {
-          "username": "The account name you use to sign in to the device.",
-          "password": "The password for that account. It is stored encrypted and never written to the log."
+          "email": "The email address you sign in to Wripli with.",
+          "password": "Your Wripli password. It is stored encrypted and never written to the log."
         }
       },
       "reconfigure": {
-        "description": "Update the credentials for this integration.",
+        "description": "Enter the new password for {email}.",
         "data": {
-          "username": "Username",
           "password": "Password"
         },
         "data_description": {
-          "username": "The account name you use to sign in to the device.",
-          "password": "The password for that account."
+          "password": "Your current Wripli password."
         }
       },
       "reauth_confirm": {
-        "title": "Reauthenticate integration",
-        "description": "The credentials for {username} are no longer valid. Provide updated credentials to restore access.",
+        "title": "Sign in to Wripli again",
+        "description": "Wripli no longer accepts the password for {email}. Enter your current password to restore access.",
         "data": {
-          "username": "Username",
           "password": "Password"
         },
         "data_description": {
-          "username": "The account name you use to sign in to the device.",
-          "password": "The current password for that account."
+          "password": "Your current Wripli password."
         }
       }
     },
     "error": {
-      "cannot_connect": "Unable to connect to the server.",
-      "invalid_auth": "The username or password is wrong.",
+      "cannot_connect": "Unable to reach wripli.com.",
+      "invalid_auth": "The email address or password is wrong.",
       "unknown": "An unknown error occurred."
     },
     "abort": {
-      "already_configured": "This entry is already configured."
-    }
-  },
-  "options": {
-    "step": {
-      "init": {
-        "title": "Integration options",
-        "description": "Adjust how this integration interprets the device.",
-        "data": {
-          "filter_replacement_threshold": "Filter replacement threshold"
-        },
-        "data_description": {
-          "filter_replacement_threshold": "Report that the filter needs replacing once its remaining life drops below this percentage."
-        }
-      }
+      "already_configured": "This Wripli account is already set up.",
+      "reauth_successful": "The new password works. Wripli is connected again.",
+      "reconfigure_successful": "The password was updated."
     }
   },
   "exceptions": {
     "authentication_failed": {
-      "message": "Authentication failed during the data update."
+      "message": "Wripli rejected the stored email address or password."
     },
     "update_failed": {
-      "message": "Failed to fetch data from the device."
+      "message": "Failed to fetch data from wripli.com."
     },
-    "switch_set_failed": {
-      "message": "Failed to change the {name} setting on the device."
+    "vacation_mode_failed": {
+      "message": "Failed to change vacation mode on wripli.com."
     },
-    "number_set_failed": {
-      "message": "Failed to set the target humidity on the device."
+    "regenerate_now_failed": {
+      "message": "Failed to start a regeneration on wripli.com."
     },
-    "reset_filter_failed": {
-      "message": "Failed to reset the filter timer on the device."
-    },
-    "fan_speed_set_failed": {
-      "message": "Failed to change the fan speed on the device."
-    },
-    "fan_state_set_failed": {
-      "message": "Failed to turn the fan on or off."
-    },
-    "invalid_fan_speed": {
-      "message": "{speed} is not a fan speed this device supports."
+    "silence_alarms_failed": {
+      "message": "Failed to silence the alarms on wripli.com."
     }
   },
   "entity": {
     "sensor": {
-      "filter_life": {
-        "name": "Filter life remaining"
+      "current_flow": {
+        "name": "Current flow"
       },
-      "runtime": {
-        "name": "Total runtime"
-      }
-    },
-    "binary_sensor": {
-      "filter_replacement": {
-        "name": "Filter replacement needed"
+      "water_used_today": {
+        "name": "Water used today"
+      },
+      "peak_flow_7d": {
+        "name": "Peak flow, last 7 days"
+      },
+      "capacity_remaining": {
+        "name": "Capacity remaining"
+      },
+      "days_to_regeneration": {
+        "name": "Days until regeneration"
+      },
+      "error_count": {
+        "name": "Errors"
+      },
+      "wifi_network": {
+        "name": "WiFi network"
       }
     },
     "switch": {
-      "child_lock": {
-        "name": "Child lock"
-      },
-      "led_display": {
-        "name": "LED display"
-      }
-    },
-    "select": {
-      "fan_speed": {
-        "name": "Fan speed",
-        "state": {
-          "low": "Low",
-          "medium": "Medium",
-          "high": "High",
-          "auto": "Auto"
-        }
-      }
-    },
-    "number": {
-      "target_humidity": {
-        "name": "Target humidity"
+      "vacation_mode": {
+        "name": "Vacation mode"
       }
     },
     "button": {
-      "reset_filter": {
-        "name": "Reset filter timer"
+      "regenerate_now": {
+        "name": "Regenerate now"
+      },
+      "silence_alarms": {
+        "name": "Silence alarms"
       }
     }
   },
   "services": {
     "refresh_data": {
       "name": "Refresh data",
-      "description": "Fetches the current device state immediately instead of waiting for the next poll.",
+      "description": "Fetches the current state of every device on the account immediately instead of waiting for the next poll.",
       "fields": {
         "config_entry_id": {
           "name": "Integration entry",
-          "description": "The configuration entry to refresh."
+          "description": "The Wripli account to refresh."
         }
       }
     }

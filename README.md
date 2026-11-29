@@ -24,32 +24,28 @@ Uncomment and customize these badges if you want to use them:
 
 ## ✨ Features
 
-- **Easy Setup**: Simple configuration through the UI - no YAML required
-- **Air Quality Monitoring**: Track AQI and PM2.5 levels in real-time
-- **Filter Management**: Monitor filter life and get replacement alerts
-- **Smart Control**: Adjust fan speed, target humidity, and operating modes
-- **Child Lock**: Safety feature to prevent accidental changes
-- **Diagnostic Info**: View filter life, runtime hours, and device statistics
-- **Reconfigurable**: Change credentials anytime without removing the integration
-- **Options Flow**: Choose when the filter replacement warning turns on
-- **Custom Actions**: Advanced control with built-in actions
+Connects the water softeners, conditioners and whole-house filters you manage in the Wripli app or on
+[wripli.com](https://wripli.com/) to Home Assistant.
 
-**This integration will set up the following platforms.**
+> [!NOTE]
+> This is an unofficial integration. It is not made, endorsed or supported by Water-Right, Inc. or A. O. Smith. Wripli
+> offers no public API, so the integration reads the same web portal you sign in to; a change to that portal can stop
+> it working until the integration is updated.
 
-| Platform        | Description                                              |
-| --------------- | -------------------------------------------------------- |
-| `sensor`        | Air quality index (AQI), PM2.5, filter life, and runtime |
-| `binary_sensor` | API connection status and filter replacement alert       |
-| `switch`        | Child lock and LED display controls                      |
-| `select`        | Fan speed selection (Low/Medium/High/Auto)               |
-| `number`        | Target humidity setting (30-80%)                         |
-| `button`        | Reset filter timer after replacement                     |
-| `fan`           | Air purifier fan control with speed settings             |
+- **Water usage**: water used today, current flow and the peak flow of the last 7 days
+- **Regeneration**: remaining softening capacity and the days until the next regeneration
+- **Status**: the error count the portal reports, and a problem sensor for automations
+- **Controls**: vacation mode, start a regeneration now, and silence alarms
+- **Every system on your account**: each one becomes its own device
 
-> [!TIP]
-> **Interactive Demo:** The entities are interconnected for demonstration.
-> Press the **Reset Filter Timer** button to see **Filter Life Remaining** update to 100%.
-> Changing the **Air Purifier** fan speed syncs the **Fan Speed** select, and vice versa.
+**This integration sets up the following platforms.**
+
+| Platform        | Description                                                                                                  |
+| --------------- | ------------------------------------------------------------------------------------------------------------ |
+| `sensor`        | Current flow, water used today, peak flow, capacity remaining, days until regeneration, errors, WiFi network |
+| `binary_sensor` | Problem: on while the portal reports errors                                                                  |
+| `switch`        | Vacation mode                                                                                                |
+| `button`        | Regenerate now, silence alarms                                                                               |
 
 ## 🚀 Quick Start
 
@@ -94,11 +90,11 @@ Click the button below to open the configuration dialog:
 
 Follow the setup wizard:
 
-1. Enter your username
-2. Enter your password
+1. Enter the email address you sign in to Wripli with
+2. Enter your Wripli password
 3. Click Submit
 
-That's it! The integration will start loading your data.
+Every system on your account is added as its own device.
 
 #### Option 2: Manual Configuration
 
@@ -107,85 +103,39 @@ That's it! The integration will start loading your data.
 3. Search for "Wripli"
 4. Follow the same setup steps as Option 1
 
-### Step 3: Adjust Settings (Optional)
+### Step 3: Start Using!
 
-After setup, you can adjust options:
-
-1. Go to **Settings** → **Devices & Services**
-2. Find **Wripli**
-3. Click **Configure** to adjust:
-   - Update interval (how often to refresh data)
-   - Enable debug logging
-
-You can also **Reconfigure** your credentials anytime without removing the integration.
-
-### Step 4: Start Using!
-
-The integration creates several entities for your air purifier:
-
-- **Sensors**: Air quality index, PM2.5 levels, filter life remaining, total runtime
-- **Binary Sensors**: API connection status, filter replacement alert
-- **Switches**: Child lock, LED display control
-- **Select**: Fan speed (Low/Medium/High/Auto)
-- **Number**: Target humidity (30-80%)
-- **Button**: Reset filter timer
-- **Fan**: Air purifier fan control
-
-Find all entities in **Settings** → **Devices & Services** → **Wripli** → click on the device.
+Find all entities in **Settings** → **Devices & Services** → **Wripli** → click on a device. The readings refresh every
+five minutes; the portal itself updates today's water usage once an hour.
 
 ## Available Entities
 
 ### Sensors
 
-- **Air Quality Index (AQI)**: Real-time air quality measurement (0-500 scale)
-  - Includes air quality category (Good/Moderate/Unhealthy/etc.)
-  - Health recommendations based on current AQI
-- **PM2.5**: Fine particulate matter concentration in µg/m³
-- **Filter Life Remaining** (Diagnostic): Shows remaining filter life as percentage
-- **Total Runtime** (Diagnostic): Total operating hours of the device
+- **Current flow**: the flow through the system right now, in gallons per minute
+- **Water used today**: gallons used today; the portal updates it hourly. Use it in the energy dashboard's
+  water section
+- **Peak flow, last 7 days**: the highest flow of the past week, in gallons per minute
+- **Capacity remaining**: gallons the system can still treat before it needs to regenerate
+- **Days until regeneration**: the countdown the portal shows
+- **Errors** (diagnostic): the number of errors the portal reports for the system
+- **WiFi network** (diagnostic, disabled by default): the network the system is connected to
 
-### Binary Sensors
+Home Assistant converts gallons to liters if your system uses metric units.
 
-- **API Connection**: Shows whether the connection to the API is active
-  - On: Connected and receiving data
-  - Off: Connection lost or authentication failed
-  - Shows update interval and API endpoint information
-- **Filter Replacement Needed**: Alerts when filter needs replacement
-  - Shows estimated days remaining
-  - Turns on when filter life is low
+### Binary Sensor
 
-### Switches
+- **Problem**: on while the portal reports at least one error
 
-- **Child Lock**: Prevents accidental button presses on the device
-  - Icon changes based on state (locked/unlocked)
-- **LED Display**: Enable/disable the LED display
-  - Disabled by default - enable in entity settings if needed
+### Switch
 
-### Select
+- **Vacation mode**: the same setting as the Vacation Mode button in the Wripli portal
 
-- **Fan Speed**: Choose from Low, Medium, High, or Auto
-  - Icon changes dynamically based on selected speed
-  - Auto mode adjusts speed based on air quality
-  - Syncs bidirectionally with the Air Purifier fan entity
+### Buttons
 
-### Number
-
-- **Target Humidity**: Set desired humidity level (30-80%)
-  - Adjustable in 5% increments
-  - Displayed as a slider in the UI
-
-### Button
-
-- **Reset Filter Timer**: Reset the filter life to 100%
-  - Press to reset after replacing the filter
-  - Instantly updates the Filter Life Remaining sensor
-
-### Fan
-
-- **Air Purifier**: Control the air purifier fan speed and power
-  - Three speed levels: Low, Medium, High
-  - Syncs bidirectionally with the Fan Speed select entity
-  - Turn on/off functionality
+- **Regenerate now**: starts a regeneration immediately, like the portal's Immediate Regen button. It uses salt and
+  water, and the system cannot treat water until it finishes
+- **Silence alarms**: silences the system's alarms, like the portal's Silence Alarms button
 
 ## Custom Services
 
@@ -193,11 +143,11 @@ The integration provides an action for automations and scripts:
 
 ### `wripli.refresh_data`
 
-Fetch the current device state immediately instead of waiting for the next poll.
+Fetch the current state of every system on the account immediately instead of waiting for the next poll.
 
-| Field             | Required | Description                             |
-| ----------------- | -------- | --------------------------------------- |
-| `config_entry_id` | Yes      | The Wripli integration entry to refresh |
+| Field             | Required | Description                   |
+| ----------------- | -------- | ----------------------------- |
+| `config_entry_id` | Yes      | The Wripli account to refresh |
 
 **Example:**
 
@@ -209,57 +159,31 @@ data:
 
 ## Configuration Options
 
-### During Setup
+| Name     | Required | Description                                  |
+| -------- | -------- | -------------------------------------------- |
+| Email    | Yes      | The email address you sign in to Wripli with |
+| Password | Yes      | Your Wripli password                         |
 
-| Name     | Required | Description           |
-| -------- | -------- | --------------------- |
-| Username | Yes      | Your account username |
-| Password | Yes      | Your account password |
-
-### After Setup (Options)
-
-You can change these anytime by clicking **Configure**:
-
-| Name             | Default | Description                |
-| ---------------- | ------- | -------------------------- |
-| Update Interval  | 1 hour  | How often to refresh data  |
-| Enable Debugging | Off     | Enable extra debug logging |
+There are no further options. To change the password, open the integration's **3 dots menu** → **Reconfigure**.
 
 ## Troubleshooting
 
-### Authentication Issues
+### Sign-in problems
 
-#### Reauthentication
-
-If your credentials expire or change, Home Assistant will automatically prompt you to reauthenticate:
+When Wripli no longer accepts the stored password, Home Assistant asks you to sign in again:
 
 1. Go to **Settings** → **Devices & Services**
-2. Look for **"Action Required"** or **"Configuration Required"** message on the integration
-3. Click **"Reconfigure"** or follow the prompt
-4. Enter your updated credentials
-5. Click Submit
+2. Look for the **"Action Required"** message on the Wripli integration
+3. Enter your current Wripli password and click Submit
 
-The integration will automatically resume normal operation with the new credentials.
+You can also replace the password at any time with **3 dots menu** → **Reconfigure**.
 
-#### Manual Credential Update
+### Entities are unavailable
 
-You can also update credentials at any time without waiting for an error:
-
-1. Go to **Settings** → **Devices & Services**
-2. Find **Wripli**
-3. Click the **3 dots menu** → **Reconfigure**
-4. Enter new username/password
-5. Click Submit
-
-#### Connection Status
-
-Monitor your connection status with the **API Connection** binary sensor:
-
-- **On** (Connected): Integration is receiving data normally
-- **Off** (Disconnected): Connection lost or authentication failed
-  - Check the binary sensor attributes for diagnostic information
-  - Verify credentials if authentication failed
-  - Check network connectivity
+1. Check that you can sign in at [wripli.com](https://wripli.com/) and see your system there
+2. Check Home Assistant's internet connection
+3. If the portal works but the entities stay unavailable, the portal may have changed. Download the diagnostics
+   (Settings → Devices & Services → Wripli → 3 dots → Download diagnostics) and open an issue
 
 ### Enable Debug Logging
 
@@ -271,26 +195,6 @@ logger:
   logs:
     custom_components.wripli: debug
 ```
-
-### Common Issues
-
-#### Authentication Errors
-
-If you receive authentication errors:
-
-1. Verify your username and password are correct
-2. Check that your account has the necessary permissions
-3. Wait for the automatic reauthentication prompt, or manually reconfigure
-4. Check the API Connection binary sensor for status
-
-#### Device Not Responding
-
-If your device is not responding:
-
-1. Check the **API Connection** binary sensor - it should be "On"
-2. Check your network connection
-3. Verify the device is powered on
-4. Check the integration diagnostics (Settings → Devices & Services → Wripli → 3 dots → Download diagnostics)
 
 <!-- ha-marketplace:exclude-start -->
 

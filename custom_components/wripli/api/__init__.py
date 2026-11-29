@@ -3,28 +3,30 @@ API package for wripli.
 
 Exception hierarchy:
     WripliApiClientError (base)
-    ├── WripliApiClientCommunicationError (network/timeout)
-    │   └── WripliApiClientRateLimitError (429, carries retry_after)
-    └── WripliApiClientAuthenticationError (401/403)
+    ├── WripliApiClientCommunicationError (network, timeout, unexpected answer)
+    │   ├── WripliApiClientRateLimitError (429, carries retry_after)
+    │   └── WripliApiClientParseError (a portal page lost the shape the client reads)
+    └── WripliApiClientAuthenticationError (login rejected)
 
-The coordinator maps them onto ConfigEntryAuthFailed and UpdateFailed; nothing else
-in the integration imports this package.
+The coordinator maps them onto ConfigEntryAuthFailed and UpdateFailed.
 """
 
-from .client import (
-    FAN_SPEEDS,
-    WripliApiClient,
+from .client import WripliApiClient
+from .exceptions import (
     WripliApiClientAuthenticationError,
     WripliApiClientCommunicationError,
     WripliApiClientError,
+    WripliApiClientParseError,
     WripliApiClientRateLimitError,
 )
+from .parser import WripliDevice
 
 __all__ = [
-    "FAN_SPEEDS",
     "WripliApiClient",
     "WripliApiClientAuthenticationError",
     "WripliApiClientCommunicationError",
     "WripliApiClientError",
+    "WripliApiClientParseError",
     "WripliApiClientRateLimitError",
+    "WripliDevice",
 ]

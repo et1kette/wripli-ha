@@ -1,89 +1,174 @@
-"""Tests for the entities the example integration exposes."""
+"""Tests for the entities: what each one shows, and what the controls send to the portal."""
 
-from unittest.mock import AsyncMock
+from collections.abc import Callable
+from typing import Any
 
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, load_fixture
+from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
-from custom_components.wripli.api import WripliApiClientError
-from custom_components.wripli.const import CONF_FILTER_REPLACEMENT_THRESHOLD
-from homeassistant.components.fan import DOMAIN as FAN_DOMAIN, SERVICE_SET_PERCENTAGE
-from homeassistant.const import ATTR_ENTITY_ID, STATE_UNAVAILABLE
+from custom_components.wripli.api.client import BASE_URL, MANUAL_REGEN_PATH, SET_VACATION_PATH, SILENCE_ALARMS_PATH
+from custom_components.wripli.const import DOMAIN, MANUFACTURER
+from custom_components.wripli.service_actions import SERVICE_REFRESH_DATA
+from homeassistant.components.button import DOMAIN as BUTTON_DOMAIN, SERVICE_PRESS
+from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
+from homeassistant.const import (
+    ATTR_CONFIG_ENTRY_ID,
+    ATTR_ENTITY_ID,
+    SERVICE_TURN_ON,
+    STATE_OFF,
+    STATE_ON,
+    STATE_UNAVAILABLE,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import device_registry as dr, entity_registry as er
+
+DEVICE = "test_house"
+MAC = "AABBCCDDEEFF"
 
 
-async def test_entities_read_the_coordinator_payload(
-    init_integration: MockConfigEntry,
-    hass: HomeAssistant,
-) -> None:
-    """Every entity takes its state from the payload the client built."""
-    # seed = 1 * 47 + 1 * 13 = 60
-    assert hass.states.get("sensor.demo_filter_life_remaining").state == "40"
-    assert hass.states.get("binary_sensor.demo_filter_replacement_needed").state == "off"
-    assert hass.states.get("select.demo_fan_speed").state == "auto"
-    assert hass.states.get("switch.demo_child_lock").state == "off"
-    assert hass.states.get("number.demo_target_humidity").state == "50.0"
-
-
-@pytest.mark.parametrize("config_entry", [{CONF_FILTER_REPLACEMENT_THRESHOLD: 50}], indirect=True)
 @pytest.mark.usefixtures("init_integration")
-async def test_filter_replacement_follows_the_threshold_option(hass: HomeAssistant) -> None:
-    """A threshold above the remaining filter life turns the warning on."""
-    assert hass.states.get("binary_sensor.demo_filter_replacement_needed").state == "on"
+@pytest.mark.parametrize(
+    ("entity_id", "state"),
+    [
+        (f"sensor.{DEVICE}_current_flow", "0.5"),
+        (f"sensor.{DEVICE}_water_used_today", "44.0"),
+        (f"sensor.{DEVICE}_peak_flow_last_7_days", "7.0"),
+        (f"sensor.{DEVICE}_capacity_remaining", "1702.0"),
+        (f"sensor.{DEVICE}_days_until_regeneration", "11"),
+        (f"sensor.{DEVICE}_errors", "0"),
+        (f"binary_sensor.{DEVICE}_problem", STATE_OFF),
+        (f"switch.{DEVICE}_vacation_mode", STATE_OFF),
+    ],
+)
+async def test_entities_show_the_dashboard_values(hass: HomeAssistant, entity_id: str, state: str) -> None:
+    """Every entity takes its state from the device's dashboard page."""
+    assert hass.states.get(entity_id).state == state
 
 
-async def test_fan_is_the_main_feature_entity(
-    init_integration: MockConfigEntry,
+async def test_errors_turn_the_problem_sensor_on(
     hass: HomeAssistant,
+    mock_portal: Callable[..., None],
+    config_entry: MockConfigEntry,
 ) -> None:
-    """The fan carries the device name alone, not a repeated name."""
-    state = hass.states.get("fan.demo")
+    """A dashboard reporting errors turns the problem sensor on."""
+    mock_portal(dashboard=load_fixture("dashboard.html").replace("0 Errors", "2 Errors"))
+    config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
 
-    assert state is not None
-    assert state.attributes["friendly_name"] == "demo"
+    assert hass.states.get(f"binary_sensor.{DEVICE}_problem").state == STATE_ON
+    assert hass.states.get(f"sensor.{DEVICE}_errors").state == "2"
 
 
-async def test_led_display_is_disabled_by_default(
+async def test_device_is_identified_by_its_mac_address(
     init_integration: MockConfigEntry,
-    hass: HomeAssistant,
+    device_registry: dr.DeviceRegistry,
 ) -> None:
-    """The noisy diagnostic switch is not created until the user enables it."""
-    entry = er.async_get(hass).async_get("switch.demo_led_display")
+    """The device carries the portal's name and model and is identified by its normalised MAC address."""
+    device = device_registry.async_get_device_by_identifier(
+        (DOMAIN, dr.format_mac(MAC)),
+        init_integration.entry_id,
+    )
+
+    assert device is not None
+    assert device.name == "Test House"
+    assert device.manufacturer == MANUFACTURER
+    assert device.model == "Evolve"
+    assert (dr.CONNECTION_NETWORK_MAC, "aa:bb:cc:dd:ee:ff") in device.connections
+
+
+@pytest.mark.usefixtures("init_integration")
+async def test_wifi_network_is_disabled_by_default(entity_registry: er.EntityRegistry) -> None:
+    """The WiFi network name is diagnostic detail and stays off until the user enables it."""
+    entry = entity_registry.async_get(f"sensor.{DEVICE}_wifi_network")
 
     assert entry is not None
+    assert entry.unique_id == "aa:bb:cc:dd:ee:ff_wifi_network"
     assert entry.disabled_by is er.RegistryEntryDisabler.INTEGRATION
 
 
-async def test_write_failure_raises_translated_error(
-    init_integration: MockConfigEntry,
+@pytest.mark.usefixtures("init_integration")
+@pytest.mark.parametrize(
+    ("domain", "service", "entity_id", "path", "data"),
+    [
+        pytest.param(
+            SWITCH_DOMAIN,
+            SERVICE_TURN_ON,
+            f"switch.{DEVICE}_vacation_mode",
+            SET_VACATION_PATH,
+            {"macAddress": MAC, "vacationModeOn": "true"},
+            id="vacation_on",
+        ),
+        pytest.param(
+            BUTTON_DOMAIN,
+            SERVICE_PRESS,
+            f"button.{DEVICE}_regenerate_now",
+            MANUAL_REGEN_PATH,
+            {"macAddress": MAC},
+            id="regenerate_now",
+        ),
+        pytest.param(
+            BUTTON_DOMAIN,
+            SERVICE_PRESS,
+            f"button.{DEVICE}_silence_alarms",
+            SILENCE_ALARMS_PATH,
+            {"macAddress": MAC},
+            id="silence_alarms",
+        ),
+    ],
+)
+async def test_controls_send_the_portal_command(
     hass: HomeAssistant,
-    mock_api: AsyncMock,
+    portal_calls: Callable[[str, str], list[Any]],
+    domain: str,
+    service: str,
+    entity_id: str,
+    path: str,
+    data: dict[str, str],
 ) -> None:
-    """A failing device call surfaces as a translated HomeAssistantError."""
-    mock_api.side_effect = WripliApiClientError("boom")
+    """Each control posts the same form the portal's own page sends, for its own device."""
+    await hass.services.async_call(domain, service, {ATTR_ENTITY_ID: entity_id}, blocking=True)
+
+    assert portal_calls("POST", path) == [data]
+
+
+@pytest.mark.usefixtures("init_integration")
+async def test_rejected_vacation_change_raises_translated_error(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    mock_portal: Callable[..., None],
+) -> None:
+    """A change the portal reports as unsuccessful surfaces as a translated HomeAssistantError."""
+    aioclient_mock.clear_requests()
+    aioclient_mock.post(f"{BASE_URL}{SET_VACATION_PATH}", json={"success": False})
+    mock_portal()
 
     with pytest.raises(HomeAssistantError) as err:
         await hass.services.async_call(
-            FAN_DOMAIN,
-            SERVICE_SET_PERCENTAGE,
-            {ATTR_ENTITY_ID: "fan.demo", "percentage": 100},
+            SWITCH_DOMAIN,
+            SERVICE_TURN_ON,
+            {ATTR_ENTITY_ID: f"switch.{DEVICE}_vacation_mode"},
             blocking=True,
         )
 
-    assert err.value.translation_key == "fan_speed_set_failed"
+    assert err.value.translation_key == "vacation_mode_failed"
 
 
 async def test_entities_go_unavailable_when_the_poll_fails(
     init_integration: MockConfigEntry,
     hass: HomeAssistant,
-    mock_api: AsyncMock,
+    aioclient_mock: AiohttpClientMocker,
+    mock_portal: Callable[..., None],
 ) -> None:
     """A failed refresh makes the entities unavailable rather than stale."""
-    mock_api.side_effect = WripliApiClientError("boom")
+    aioclient_mock.clear_requests()
+    mock_portal(dashboard="<html>maintenance</html>")
 
-    await init_integration.runtime_data.coordinator.async_refresh()
+    await hass.services.async_call(
+        DOMAIN, SERVICE_REFRESH_DATA, {ATTR_CONFIG_ENTRY_ID: init_integration.entry_id}, blocking=True
+    )
     await hass.async_block_till_done()
 
-    assert hass.states.get("sensor.demo_filter_life_remaining").state == STATE_UNAVAILABLE
+    assert hass.states.get(f"sensor.{DEVICE}_current_flow").state == STATE_UNAVAILABLE

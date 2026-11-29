@@ -1,0 +1,31 @@
+---
+name: "Wripli portal client"
+description: "How the client talks to wripli.com, and the traps found while reading the portal"
+applyTo: "custom_components/wripli/api/**, tests/test_client.py, tests/fixtures/**"
+paths:
+  - "custom_components/wripli/api/**"
+  - "tests/test_client.py"
+  - "tests/fixtures/**"
+---
+
+# Wripli portal client
+
+The client reads the `wripli.com` web portal; there is no other API. What the portal answers is recorded in the
+decision below — read it before changing how the client signs in or which page it reads.
+
+- **Read values by the element ids the portal's own scripts use**, in `api/parser.py` only. When a value cannot be
+  found, return `None` for that field; when none of them can, raise `WripliApiClientParseError`. Never guess a value from
+  surrounding text.
+- **Never follow redirects** (`allow_redirects=False`). A redirect to `/Account/Login` is the only reliable sign that
+  the session expired; `_request` signs in once more and repeats the request.
+- **Never send `X-Requested-With: XMLHttpRequest`.** With that header the portal answers an expired session with an
+  empty `200` instead of the redirect, which is indistinguishable from a command that succeeded.
+- **One session per config entry**, from `async_create_clientsession`: the login lives in its cookie jar. The config
+  flow's throwaway session is created with `auto_cleanup=False` and released with `detach()`, never `close()`.
+- **Commands post the form the portal's button sends**, field for field; check the page's script before adding one.
+  Only actions the portal shows a consumer account belong here — the dealer view's soft reset and alarm-time reset do
+  not.
+- **Test pages are written by hand.** A saved portal page holds the owner's name, address, phone number, email and
+  MAC address; copy its structure into `tests/fixtures/` with made-up values, never the file itself.
+
+Source: docs/development/decisions/20261129-own-portal-client.md

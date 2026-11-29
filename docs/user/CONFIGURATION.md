@@ -1,75 +1,38 @@
 # Configuration Reference
 
-This document describes all configuration options and settings available in the Wripli custom integration.
+This document describes everything you can configure in the Wripli custom integration.
 
 ## Integration Configuration
 
-### Initial Setup Options
+### Initial Setup
 
-These options are configured during initial setup via the Home Assistant UI.
+The integration asks for the account you use in the Wripli app or on [wripli.com](https://wripli.com/):
 
-#### Connection Settings
+| Option       | Type   | Required | Description                                  |
+| ------------ | ------ | -------- | -------------------------------------------- |
+| **Email**    | string | Yes      | The email address you sign in to Wripli with |
+| **Password** | string | Yes      | Your Wripli password                         |
 
-| Option      | Type    | Required | Default | Description                                  |
-| ----------- | ------- | -------- | ------- | -------------------------------------------- |
-| **Host**    | string  | Yes      | -       | Hostname or IP address of the device/service |
-| **Port**    | integer | No       | 8080    | Connection port                              |
-| **API Key** | string  | Yes\*    | -       | Authentication key or token                  |
-| **Use SSL** | boolean | No       | false   | Enable HTTPS connection                      |
+Every system on the account is added as its own device. There are no further options.
 
-\*Required if the device/service requires authentication.
-
-#### Update Settings
-
-| Option   | Type   | Required | Default  | Description                                |
-| -------- | ------ | -------- | -------- | ------------------------------------------ |
-| **Name** | string | No       | "Device" | Friendly name for the integration instance |
-
-### Options Flow (Reconfiguration)
-
-After initial setup, you can modify settings:
+### Changing the Password
 
 1. Go to **Settings** → **Devices & Services**
 2. Find "Wripli"
-3. Click **Configure**
-4. Modify settings
-5. Click **Submit**
+3. Click the **3 dots menu** → **Reconfigure**
+4. Enter the new password and click **Submit**
 
-**Available options:**
-
-- Filter replacement threshold: the remaining filter life, in percent, below which the filter replacement warning turns on
-- Name/identifier
-- Connection timeout
-- Additional features (device-specific)
+To use a different Wripli account, add the integration a second time with that account's email address. One account
+can be added only once.
 
 ## Entity Configuration
 
 ### Entity Customization
 
-Customize entities via the UI or `configuration.yaml`:
-
-#### Via Home Assistant UI
-
 1. Go to **Settings** → **Devices & Services** → **Entities**
 2. Find and click the entity
 3. Click the settings icon
-4. Modify:
-   - Entity ID
-   - Name
-   - Icon
-   - Device class (for applicable entities)
-   - Area assignment
-
-#### Via configuration.yaml
-
-```yaml
-homeassistant:
-  customize:
-    sensor.device_name_sensor:
-      friendly_name: "Custom Sensor Name"
-      icon: mdi:custom-icon
-      unit_of_measurement: "units"
-```
+4. Change the entity ID, name, icon or area
 
 ### Disabling Entities
 
@@ -77,27 +40,25 @@ If you don't need certain entities:
 
 1. Go to **Settings** → **Devices & Services** → **Entities**
 2. Find the entity
-3. Click it, then click **Settings** icon
+3. Click it, then click the **Settings** icon
 4. Toggle **Enable entity** off
 
-Disabled entities won't update or consume resources.
+The **WiFi network** sensor starts disabled; enable it the same way if you want it.
 
 ## Services
 
-The integration provides the following services:
-
 ### `wripli.refresh_data`
 
-Fetch the current device state immediately instead of waiting for the next poll.
+Fetch the current state of every system on the account immediately instead of waiting for the next poll.
 
 **Service data:**
 
-| Parameter         | Type   | Required | Description                        |
-| ----------------- | ------ | -------- | ---------------------------------- |
-| `config_entry_id` | string | Yes      | The configuration entry to refresh |
+| Parameter         | Type   | Required | Description                   |
+| ----------------- | ------ | -------- | ----------------------------- |
+| `config_entry_id` | string | Yes      | The Wripli account to refresh |
 
-The action returns `refreshed_at`, `success` and `value_count`, so an automation can react to
-whether the refresh actually produced data.
+The action returns `refreshed_at`, `success` and `device_count`, so an automation can react to whether the refresh
+actually produced data.
 
 **Example:**
 
@@ -107,127 +68,33 @@ data:
   config_entry_id: 01JG3T2Q6Z9K4V8P0N5R7X2M1A
 ```
 
-### Using Services in Automations
+## Polling Behavior
 
-```yaml
-automation:
-  - alias: "Refresh at sunset"
-    trigger:
-      - trigger: sun
-        event: sunset
-    action:
-      - action: wripli.refresh_data
-        data:
-          config_entry_id: 01JG3T2Q6Z9K4V8P0N5R7X2M1A
-```
-
-## Advanced Configuration
-
-### Multiple Instances
-
-You can add multiple instances of this integration for different devices:
-
-1. Go to **Settings** → **Devices & Services**
-2. Click **+ Add Integration**
-3. Search for "Wripli"
-4. Configure with different connection details
-
-Each instance creates separate entities with unique entity IDs.
-
-### Network Configuration
-
-If the device is on a different network or behind a firewall:
-
-- Ensure ports are open (default: 8080)
-- Configure port forwarding if needed
-- Consider VPN for remote access
-- Some devices may require static IP addresses
-
-### Polling Behavior
-
-The integration polls the device at a fixed interval chosen to suit it; the interval is not configurable. To fetch
-the current state sooner, call the `refresh_data` action, or use Home Assistant's
-[polling options](https://www.home-assistant.io/common-tasks/general/#defining-a-custom-polling-interval) to disable
-polling and drive updates from an automation.
+The integration reads the Wripli portal every five minutes; the interval is not configurable. The portal itself
+updates **Water used today** only once an hour. To fetch the current state sooner, call the `refresh_data` action.
 
 ## Diagnostic Data
 
-The integration provides diagnostic data for troubleshooting:
-
 1. Go to **Settings** → **Devices & Services**
 2. Find "Wripli"
-3. Click on the device
-4. Click **Download Diagnostics**
+3. Click the **3 dots menu** → **Download diagnostics**
 
-Diagnostic data includes:
-
-- Connection status
-- Last update timestamp
-- API response data
-- Entity states
-- Error history
-
-**Privacy note:** Diagnostic data may contain sensitive information. Review before sharing.
-
-## Blueprints
-
-The integration works with Home Assistant Blueprints for reusable automations:
-
-### Example Blueprint
-
-```yaml
-blueprint:
-  name: Wripli Alert
-  description: Send notification when sensor exceeds threshold
-  domain: automation
-  input:
-    sensor_entity:
-      name: Sensor
-      selector:
-        entity:
-          domain: sensor
-          integration: wripli
-    threshold:
-      name: Threshold
-      selector:
-        number:
-          min: 0
-          max: 100
-
-trigger:
-  - trigger: numeric_state
-    entity_id: !input sensor_entity
-    above: !input threshold
-
-action:
-  - action: notify.notify
-    data:
-      message: "Sensor exceeded threshold!"
-```
-
-## Configuration Examples
-
-See [EXAMPLES.md](./EXAMPLES.md) for complete automation and dashboard examples.
+The download holds the readings of each system and the state of the last update. Your email address, password, the
+systems' MAC addresses, their names (usually your street address) and the WiFi network name are replaced by
+`**REDACTED**`. Review the file before sharing it anyway.
 
 ## Troubleshooting Configuration
 
-### Config Entry Fails to Load
+### Setup Says the Email Address or Password Is Wrong
 
-If the integration fails to load after configuration:
+Sign in at [wripli.com](https://wripli.com/) with the same details. If that works, open an issue: the portal's login
+may have changed.
 
-1. Check Home Assistant logs for errors
-2. Verify connection details are correct
-3. Test connectivity from Home Assistant to the device
-4. Try removing and re-adding the integration
+### The Integration Fails to Load
 
-### Options Don't Save
-
-If configuration changes aren't persisted:
-
-1. Check for validation errors in the UI
-2. Ensure values are within allowed ranges
-3. Review logs for detailed error messages
-4. Try restarting Home Assistant
+1. Check that [wripli.com](https://wripli.com/) is reachable from your network
+2. Check the Home Assistant log for messages from `custom_components.wripli`
+3. Download the diagnostics and attach them to an issue
 
 ## Related Documentation
 

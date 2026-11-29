@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<!-- The structure of wripli.com/home/CUST, with every personal detail replaced by a made-up one. -->
+<html>
+<head><title>Performance</title></head>
+<body>
+    <div class="tertiary-nav">
+    <nav class="navbar navbar-expand-md navbar-light px-0 editor-nav">
+        <div class="collapse1 navbar-collapse mt-auto main-nav inturi-navbar1" id="inturiTertiaryNav">
+            <ul class="navbar-nav">
+                    <li class="nav-item active">
+                        <a class="nav-link" href="/home/CUST?macAddress=AABBCCDDEEFF">Test House</a>
+                    </li>
+            </ul>
+        </div>
+    </nav>
+    </div>
+    <div class="container"><div class="row"><div class="col-12">
+                <aside class="valve-info">
+                    <p class="font-weight-bold">Test Owner</p>
+                    <p>1 Example Street  | Springfield, XX 00000</p>
+                    <p class="font-weight-bold">Example Dealer</p>
+                    <p>2 Example Road  | Springfield, XX 00000</p>
+                    <p class="font-weight-bold">Evolve</p>
+                    <p></p>
+                    <p></p>
+                </aside>
+    </div></div></div>
+        <div class="col-md-4 col-lg-2">
+            <div id="vacationModeBtn" class="flex-row align-items-center">
+                <div class="vacation-btn-text flex-column align-self-center">
+                    Vacation Mode
+                    <strong id="vacationModeStatusText"></strong>
+                </div>
+            </div>
+        </div>
+            <div class="collapsible-valve-box status-clear">
+                <div class="container">
+                    <div class="align-items-center dropdown-toggle d-flex justify-content-center" data-toggle="collapse" data-target="#valveStatus-Performance" aria-label="Toggle Valve Details">
+                        <div id="statusButtonText">
+                            <strong>VALVE STATUS:</strong>
+                                <span class="text-nowrap">0 Errors</span>
+
+                        </div>
+                    </div>
+                </div>
+                <div class="collapse valve-info-wrapper" id="valveStatus-Performance">
+                                <aside class="valve-info">
+                                        <p class="font-weight-bold">Days remaining to Regen: <span class="font-weight-normal">11</span></p>
+
+                                </aside>
+                </div>
+            </div>
+    <div class="stats-section form-group container-fluid justify-content-center">
+        <div class="row justify-content-center">
+            <div class="col-md-4 col-xl-6 stat-monitor-image" id="currentFlowRate">
+                <img class="stat-icon" src="/Content/images/CurrentFlowRateIcon.png" alt="Current Flow Rate Icon" />
+                <div id="divCurrentFlowRate" class="stat-number font-weight-bold">0.5</div>
+            </div>
+            <div class="col-md-6 col-xl-6 stat-monitor-image" id="todaysWaterUsage">
+                <img class="stat-icon" src="/Content/images/TodaysUsageIcon.png" alt="Todays water usage icon" />
+                <div class="stat-number font-weight-bold">44</div>
+            </div>
+            <div class="col-md-6 col-xl-6  stat-monitor-image" id="pastWeekPeakFlowRate">
+                <img class="stat-icon" src="/Content/images/PeakFlowRateIcon.png" alt="Past week peak flow rate icon" />
+                <div class="stat-number font-weight-bold">7</div>
+            </div>
+            <div class="col-md-6 col-xl-6  stat-monitor-image" id="capacityRemaining">
+                <img class="stat-icon" src="/Content/images/CapacityRemainingIcon.png" alt="Capacity remaining icon" />
+                <div id="divCapacityRemaining" class="stat-number font-weight-bold">1,702</div>
+            </div>
+        </div>
+    </div>
+            <button id="ManualRegen" class="btn btn-block" type="button">Immediate Regen</button>
+    <script>
+            var macAddress = 'AABBCCDDEEFF';
+            var delayedRegenStatus = false;
+    </script>
+    <script>
+                var names = ["Test House"];
+                var macids = ["AABBCCDDEEFF"];
+    </script>
+</body>
+</html>

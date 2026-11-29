@@ -1,19 +1,78 @@
 """Shared fixtures for the wripli tests."""
 
-from collections.abc import Generator
+from collections.abc import Callable, Generator
+import functools
 import logging
 from typing import Any
-from unittest.mock import AsyncMock, patch
 
 import pytest
-from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry, load_fixture
+from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
+from custom_components.wripli.api.client import (
+    BASE_URL,
+    DASHBOARD_PATH,
+    LOGIN_PATH,
+    MANUAL_REGEN_PATH,
+    SET_VACATION_PATH,
+    SILENCE_ALARMS_PATH,
+    SSID_PATH,
+    VACATION_STATUS_PATH,
+)
 from custom_components.wripli.const import DOMAIN
-from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
+from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
 from homeassistant.core import HomeAssistant
+from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
 
-# The response the demo endpoint returns; the client turns it into the device payload.
-API_RESPONSE: dict[str, Any] = {"userId": 1, "id": 1, "title": "demo", "body": "demo"}
+EMAIL = "owner@example.com"
+
+
+def _answer_portal(aioclient_mock: AiohttpClientMocker, *, dashboard: str | None = None) -> None:
+    """Answer every portal request the way a working account is answered."""
+    aioclient_mock.get(f"{BASE_URL}{LOGIN_PATH}", text=load_fixture("login.html"))
+    aioclient_mock.post(f"{BASE_URL}{LOGIN_PATH}", status=302, headers={"Location": "/"})
+    aioclient_mock.get(f"{BASE_URL}{DASHBOARD_PATH}", text=dashboard or load_fixture("dashboard.html"))
+    aioclient_mock.get(f"{BASE_URL}{VACATION_STATUS_PATH}", json={"onVacation": False})
+    aioclient_mock.get(f"{BASE_URL}{SSID_PATH}", text="ExampleNet")
+    aioclient_mock.post(f"{BASE_URL}{SET_VACATION_PATH}", json={"success": True})
+    aioclient_mock.post(f"{BASE_URL}{MANUAL_REGEN_PATH}", text="")
+    aioclient_mock.post(f"{BASE_URL}{SILENCE_ALARMS_PATH}", text="")
+
+
+@pytest.fixture
+def mock_portal(aioclient_mock: AiohttpClientMocker) -> Callable[..., None]:
+    """
+    Return a function that registers the answers of a working account; `dashboard=` replaces the dashboard page.
+
+    Answers registered before it win, so a test registers its exception first and then calls this for the rest.
+
+    Returns:
+        The function.
+
+    """
+    return functools.partial(_answer_portal, aioclient_mock)
+
+
+@pytest.fixture
+def portal_calls(aioclient_mock: AiohttpClientMocker) -> Callable[[str, str], list[Any]]:
+    """
+    Return a function listing the form data of every request sent with one method to one portal path.
+
+    Returns:
+        The function.
+
+    """
+
+    def calls(method: str, path: str) -> list[Any]:
+        return [data for sent, url, data, _ in aioclient_mock.mock_calls if sent.upper() == method and url.path == path]
+
+    return calls
+
+
+@pytest.fixture(autouse=True)
+def us_customary_units(hass: HomeAssistant) -> None:
+    """Show the portal's US units unconverted, so a test reads the values the dashboard shows."""
+    hass.config.units = US_CUSTOMARY_SYSTEM
 
 
 @pytest.fixture(autouse=True)
@@ -31,32 +90,32 @@ def fail_on_deprecation_report(caplog: pytest.LogCaptureFixture) -> Generator[No
 
 
 @pytest.fixture
-def mock_api() -> Generator[AsyncMock]:
-    """Replace the client's HTTP layer, keeping its payload logic under test."""
-    with patch(
-        "custom_components.wripli.api.client.WripliApiClient._api_wrapper",
-        new_callable=AsyncMock,
-        return_value=API_RESPONSE,
-    ) as api_wrapper:
-        yield api_wrapper
+def mock_api(aioclient_mock: AiohttpClientMocker) -> AiohttpClientMocker:
+    """
+    Answer the portal's HTTP requests, keeping the client and its page parsing under test.
+
+    Returns:
+        The mocker, so a test can replace an answer after clearing it.
+
+    """
+    _answer_portal(aioclient_mock)
+    return aioclient_mock
 
 
 @pytest.fixture
-def config_entry(request: pytest.FixtureRequest) -> MockConfigEntry:
-    """Return a config entry for this integration; parametrize it indirectly to set its options."""
+def config_entry() -> MockConfigEntry:
+    """Return a config entry for this integration."""
     return MockConfigEntry(
         domain=DOMAIN,
-        title="demo",
-        unique_id="demo",
-        data={CONF_USERNAME: "demo", CONF_PASSWORD: "secret"},
-        options=getattr(request, "param", {}),
+        title=EMAIL,
+        data={CONF_EMAIL: EMAIL, CONF_PASSWORD: "secret"},
     )
 
 
 @pytest.fixture
 async def init_integration(
     hass: HomeAssistant,
-    mock_api: AsyncMock,
+    mock_api: AiohttpClientMocker,
     config_entry: MockConfigEntry,
 ) -> MockConfigEntry:
     """

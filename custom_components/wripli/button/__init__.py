@@ -2,7 +2,7 @@
 
 from typing import TYPE_CHECKING
 
-from .reset_filter import ENTITY_DESCRIPTIONS, WripliButton
+from .commands import ENTITY_DESCRIPTIONS, WripliButton
 
 # Acts on the device: the coordinator does not limit outbound calls.
 PARALLEL_UPDATES = 1
@@ -19,4 +19,7 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up the button platform."""
-    async_add_entities(WripliButton(entry.runtime_data.coordinator, description) for description in ENTITY_DESCRIPTIONS)
+    coordinator = entry.runtime_data.coordinator
+    async_add_entities(
+        WripliButton(coordinator, mac, description) for mac in coordinator.data for description in ENTITY_DESCRIPTIONS
+    )

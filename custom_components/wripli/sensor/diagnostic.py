@@ -1,28 +1,23 @@
 """Diagnostic sensor descriptions for wripli."""
 
-from homeassistant.components.sensor import SensorDeviceClass, SensorStateClass
-from homeassistant.const import EntityCategory, UnitOfRatio, UnitOfTime
+from homeassistant.components.sensor import SensorStateClass
+from homeassistant.const import EntityCategory
 
 from .entity import WripliSensorEntityDescription
 
 ENTITY_DESCRIPTIONS: tuple[WripliSensorEntityDescription, ...] = (
     WripliSensorEntityDescription(
-        key="filter_life",
-        translation_key="filter_life",
+        key="error_count",
+        translation_key="error_count",
         entity_category=EntityCategory.DIAGNOSTIC,
-        native_unit_of_measurement=UnitOfRatio.PERCENTAGE,
         state_class=SensorStateClass.MEASUREMENT,
-        suggested_display_precision=0,
-        value_fn=lambda data: data.get("filter_life"),
+        value_fn=lambda device: device.error_count,
     ),
     WripliSensorEntityDescription(
-        key="runtime",
-        translation_key="runtime",
+        key="wifi_network",
+        translation_key="wifi_network",
         entity_category=EntityCategory.DIAGNOSTIC,
-        device_class=SensorDeviceClass.DURATION,
-        native_unit_of_measurement=UnitOfTime.HOURS,
-        state_class=SensorStateClass.TOTAL_INCREASING,
-        suggested_display_precision=0,
-        value_fn=lambda data: data.get("runtime"),
+        entity_registry_enabled_default=False,
+        value_fn=lambda device: device.ssid,
     ),
 )
