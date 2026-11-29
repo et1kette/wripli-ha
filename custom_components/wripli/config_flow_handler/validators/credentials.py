@@ -3,33 +3,32 @@
 from typing import TYPE_CHECKING
 
 from custom_components.wripli.api import WripliApiClient
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.aiohttp_client import async_create_clientsession
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
 
 
-async def validate_credentials(hass: HomeAssistant, username: str, password: str) -> None:
+async def validate_credentials(hass: HomeAssistant, email: str, password: str) -> None:
     """
-    Test the credentials against the API.
+    Sign in to the portal with the credentials, on a session that is discarded afterwards.
 
     Args:
         hass: The Home Assistant instance.
-        username: The username to validate.
-        password: The password to validate.
+        email: The account's email address.
+        password: The account's password.
 
     Raises:
-        WripliApiClientAuthenticationError: If the credentials are rejected.
-        WripliApiClientCommunicationError: If the API cannot be reached.
-        WripliApiClientError: For any other API failure.
+        WripliApiClientAuthenticationError: If the portal rejects the credentials.
+        WripliApiClientCommunicationError: If the portal cannot be reached.
+        WripliApiClientError: For any other portal failure.
 
     """
-    client = WripliApiClient(
-        username=username,
-        password=password,
-        session=async_get_clientsession(hass),
-    )
-    await client.async_get_data()
+    session = async_create_clientsession(hass, auto_cleanup=False)
+    try:
+        await WripliApiClient(email=email, password=password, session=session).async_login()
+    finally:
+        session.detach()
 
 
 __all__ = ["validate_credentials"]

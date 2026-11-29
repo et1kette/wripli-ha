@@ -1,33 +1,39 @@
 {
   "entity": {
     "sensor": {
-      "filter_life": {
-        "default": "mdi:air-filter"
+      "current_flow": {
+        "default": "mdi:water-pump"
+      },
+      "peak_flow_7d": {
+        "default": "mdi:chart-bell-curve-cumulative"
+      },
+      "capacity_remaining": {
+        "default": "mdi:water-check"
+      },
+      "days_to_regeneration": {
+        "default": "mdi:calendar-refresh"
+      },
+      "error_count": {
+        "default": "mdi:alert-circle-outline"
+      },
+      "wifi_network": {
+        "default": "mdi:wifi"
       }
     },
     "switch": {
-      "child_lock": {
-        "default": "mdi:lock",
+      "vacation_mode": {
+        "default": "mdi:bag-suitcase",
         "state": {
-          "off": "mdi:lock-open-variant"
-        }
-      },
-      "led_display": {
-        "default": "mdi:led-on",
-        "state": {
-          "off": "mdi:led-off"
+          "off": "mdi:bag-suitcase-off"
         }
       }
     },
-    "select": {
-      "fan_speed": {
-        "default": "mdi:fan",
-        "state": {
-          "low": "mdi:fan-speed-1",
-          "medium": "mdi:fan-speed-2",
-          "high": "mdi:fan-speed-3",
-          "auto": "mdi:fan-auto"
-        }
+    "button": {
+      "regenerate_now": {
+        "default": "mdi:autorenew"
+      },
+      "silence_alarms": {
+        "default": "mdi:bell-off"
       }
     }
   },

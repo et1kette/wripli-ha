@@ -5,12 +5,12 @@ from typing import Any
 
 import probatio
 
-from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
+from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
 from homeassistant.helpers import selector
 
-_USERNAME_SELECTOR = selector.TextSelector(
+_EMAIL_SELECTOR = selector.TextSelector(
     selector.TextSelectorConfig(
-        type=selector.TextSelectorType.TEXT,
+        type=selector.TextSelectorType.EMAIL,
         autocomplete="username",
     ),
 )
@@ -37,34 +37,26 @@ def get_user_schema(defaults: Mapping[str, Any] | None = None) -> probatio.Schem
     return probatio.Schema(
         {
             probatio.Required(
-                CONF_USERNAME,
-                default=defaults.get(CONF_USERNAME, probatio.UNDEFINED),
-            ): _USERNAME_SELECTOR,
+                CONF_EMAIL,
+                default=defaults.get(CONF_EMAIL, probatio.UNDEFINED),
+            ): _EMAIL_SELECTOR,
             probatio.Required(CONF_PASSWORD): _PASSWORD_SELECTOR,
         },
     )
 
 
-def get_credentials_schema(username: str) -> probatio.Schema:
+def get_password_schema() -> probatio.Schema:
     """
-    Build the schema for the reconfigure and reauth steps.
-
-    Args:
-        username: The entry's current username, used to pre-fill the form.
+    Build the schema for the reconfigure and reauth steps, which keep the account and replace only its password.
 
     Returns:
-        The probatio schema for the credentials form.
+        The probatio schema for the password form.
 
     """
-    return probatio.Schema(
-        {
-            probatio.Required(CONF_USERNAME, default=username): _USERNAME_SELECTOR,
-            probatio.Required(CONF_PASSWORD): _PASSWORD_SELECTOR,
-        },
-    )
+    return probatio.Schema({probatio.Required(CONF_PASSWORD): _PASSWORD_SELECTOR})
 
 
 __all__ = [
-    "get_credentials_schema",
+    "get_password_schema",
     "get_user_schema",
 ]

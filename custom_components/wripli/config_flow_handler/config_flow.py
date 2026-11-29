@@ -5,32 +5,22 @@ from typing import Any
 from custom_components.wripli.api import WripliApiClientAuthenticationError, WripliApiClientCommunicationError
 from custom_components.wripli.const import DOMAIN, LOGGER
 from homeassistant import config_entries
-from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
+from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
 from homeassistant.loader import async_get_loaded_integration
-from homeassistant.util import slugify
 
-from .options_flow import WripliOptionsFlow
-from .schemas import get_credentials_schema, get_user_schema
+from .schemas import get_password_schema, get_user_schema
 from .validators import validate_credentials
 
 
 class WripliConfigFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
-    """Handle the config flow for wripli."""
+    """
+    Handle the config flow for wripli.
+
+    The portal exposes no account ID and an email address is not an acceptable unique ID, so entries carry none; a second
+    entry for the same email is refused by matching the entry data instead.
+    """
 
     VERSION = 1
-
-    @staticmethod
-    def async_get_options_flow(
-        config_entry: config_entries.ConfigEntry,
-    ) -> WripliOptionsFlow:
-        """
-        Return the options flow for this handler.
-
-        Returns:
-            The options flow instance.
-
-        """
-        return WripliOptionsFlow()
 
     async def async_step_user(
         self,
@@ -46,17 +36,11 @@ class WripliConfigFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
 
         if user_input is not None:
-            errors = await self._async_validate(user_input)
+            user_input = {**user_input, CONF_EMAIL: user_input[CONF_EMAIL].strip().lower()}
+            self._async_abort_entries_match({CONF_EMAIL: user_input[CONF_EMAIL]})
+            errors = await self._async_validate(user_input[CONF_EMAIL], user_input[CONF_PASSWORD])
             if not errors:
-                # The username is the unique ID of last resort. A real integration
-                # uses a serial number, MAC or account ID instead.
-                await self.async_set_unique_id(slugify(user_input[CONF_USERNAME]))
-                self._abort_if_unique_id_configured()
-
-                return self.async_create_entry(
-                    title=user_input[CONF_USERNAME],
-                    data=user_input,
-                )
+                return self.async_create_entry(title=user_input[CONF_EMAIL], data=user_input)
 
         integration = async_get_loaded_integration(self.hass, DOMAIN)
 
@@ -74,35 +58,20 @@ class WripliConfigFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
         user_input: dict[str, Any] | None = None,
     ) -> config_entries.ConfigFlowResult:
         """
-        Handle reconfiguration of an existing entry.
+        Replace the password of an existing entry.
 
         Returns:
             The form, or the abort that follows the entry update.
 
         """
-        entry = self._get_reconfigure_entry()
-        errors: dict[str, str] = {}
-
-        if user_input is not None:
-            errors = await self._async_validate(user_input)
-            if not errors:
-                return self.async_update_reload_and_abort(entry, data_updates=user_input)
-
-        return self.async_show_form(
-            step_id="reconfigure",
-            data_schema=self.add_suggested_values_to_schema(
-                get_credentials_schema(entry.data.get(CONF_USERNAME, "")),
-                entry.data,
-            ),
-            errors=errors,
-        )
+        return await self._async_step_password(self._get_reconfigure_entry(), "reconfigure", user_input)
 
     async def async_step_reauth(
         self,
         entry_data: dict[str, Any],
     ) -> config_entries.ConfigFlowResult:
         """
-        Start reauthentication after the coordinator reported invalid credentials.
+        Start reauthentication after the coordinator reported rejected credentials.
 
         Returns:
             The result of the reauth_confirm step.
@@ -115,43 +84,52 @@ class WripliConfigFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
         user_input: dict[str, Any] | None = None,
     ) -> config_entries.ConfigFlowResult:
         """
-        Collect and verify replacement credentials.
+        Collect and verify a new password.
 
         Returns:
             The form, or the abort that follows the entry update.
 
         """
-        entry = self._get_reauth_entry()
+        return await self._async_step_password(self._get_reauth_entry(), "reauth_confirm", user_input)
+
+    async def _async_step_password(
+        self,
+        entry: config_entries.ConfigEntry,
+        step_id: str,
+        user_input: dict[str, Any] | None,
+    ) -> config_entries.ConfigFlowResult:
+        """
+        Show the password form for an entry, then verify and store the new password.
+
+        Returns:
+            The form, or the abort that follows the entry update.
+
+        """
+        email = entry.data[CONF_EMAIL]
         errors: dict[str, str] = {}
 
         if user_input is not None:
-            errors = await self._async_validate(user_input)
+            errors = await self._async_validate(email, user_input[CONF_PASSWORD])
             if not errors:
                 return self.async_update_reload_and_abort(entry, data_updates=user_input)
 
         return self.async_show_form(
-            step_id="reauth_confirm",
-            data_schema=get_credentials_schema(entry.data.get(CONF_USERNAME, "")),
+            step_id=step_id,
+            data_schema=get_password_schema(),
             errors=errors,
-            description_placeholders={
-                "username": entry.data.get(CONF_USERNAME, ""),
-            },
+            description_placeholders={"email": email},
         )
 
-    async def _async_validate(self, user_input: dict[str, Any]) -> dict[str, str]:
+    async def _async_validate(self, email: str, password: str) -> dict[str, str]:
         """
-        Test the submitted credentials.
+        Sign in with the submitted credentials.
 
         Returns:
             An empty dict when they work, otherwise the errors for the form.
 
         """
         try:
-            await validate_credentials(
-                self.hass,
-                username=user_input[CONF_USERNAME],
-                password=user_input[CONF_PASSWORD],
-            )
+            await validate_credentials(self.hass, email=email, password=password)
         except WripliApiClientAuthenticationError:
             return {"base": "invalid_auth"}
         except WripliApiClientCommunicationError:

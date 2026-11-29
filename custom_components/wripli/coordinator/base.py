@@ -1,19 +1,15 @@
 """Data update coordinator for wripli."""
 
 from datetime import timedelta
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from custom_components.wripli.api import (
     WripliApiClientAuthenticationError,
     WripliApiClientError,
     WripliApiClientRateLimitError,
+    WripliDevice,
 )
-from custom_components.wripli.const import (
-    CONF_FILTER_REPLACEMENT_THRESHOLD,
-    DEFAULT_FILTER_REPLACEMENT_THRESHOLD,
-    DOMAIN,
-    LOGGER,
-)
+from custom_components.wripli.const import DOMAIN, LOGGER
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
@@ -22,11 +18,12 @@ if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
 
 MIN_RETRY_AFTER = 10.0
-UPDATE_INTERVAL = timedelta(hours=1)
+# The portal refreshes today's usage hourly; flow and capacity are the values that move faster.
+UPDATE_INTERVAL = timedelta(minutes=5)
 
 
-class WripliDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
-    """Fetch the device state once per interval and hand it to every entity."""
+class WripliDataUpdateCoordinator(DataUpdateCoordinator[dict[str, WripliDevice]]):
+    """Fetch every device of the account once per interval and hand them to the entities, keyed by MAC address."""
 
     config_entry: WripliConfigEntry
 
@@ -41,21 +38,21 @@ class WripliDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             always_update=False,
         )
 
-    async def _async_update_data(self) -> dict[str, Any]:
+    async def _async_update_data(self) -> dict[str, WripliDevice]:
         """
-        Fetch the current device state and add the values derived from the entry's options.
+        Fetch the current state of every device.
 
         Returns:
-            The payload entities read by key.
+            The devices, keyed by MAC address.
 
         Raises:
-            ConfigEntryAuthFailed: If the credentials were rejected; triggers reauth.
-            UpdateFailed: If the fetch failed for any other reason; after a rate limit, it carries the wait the API
+            ConfigEntryAuthFailed: If the portal rejected the credentials; triggers reauth.
+            UpdateFailed: If the fetch failed for any other reason; after a rate limit, it carries the wait the portal
                 asked for.
 
         """
         try:
-            data = await self.config_entry.runtime_data.client.async_get_data()
+            return await self.config_entry.runtime_data.client.async_get_devices()
         except WripliApiClientAuthenticationError as exception:
             raise ConfigEntryAuthFailed(
                 translation_domain=DOMAIN,
@@ -72,11 +69,6 @@ class WripliDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 translation_domain=DOMAIN,
                 translation_key="update_failed",
             ) from exception
-        else:
-            threshold = self.config_entry.options.get(
-                CONF_FILTER_REPLACEMENT_THRESHOLD, DEFAULT_FILTER_REPLACEMENT_THRESHOLD
-            )
-            return {**data, "filter_replacement": data["filter_life"] < threshold}
 
     def _bounded_retry_after(self, seconds: float) -> float:
         """

@@ -21,17 +21,17 @@ custom_components/wripli/
 ├── manifest.json            # Integration metadata
 ├── repairs.py               # Repair flows for fixing issues
 ├── services.yaml            # Service action definitions (legacy filename)
-├── api/                     # External API communication
-│   ├── __init__.py
-│   └── client.py            # API client implementation
+├── api/                     # The wripli.com portal client
+│   ├── __init__.py          # Package exports and the exception hierarchy
+│   ├── client.py            # Sign-in, page and command requests
+│   ├── exceptions.py        # Client exceptions
+│   └── parser.py            # Reading values out of the portal's pages
 ├── config_flow_handler/     # Config flow implementation
 │   ├── __init__.py          # Package exports
 │   ├── config_flow.py       # Main config flow (user, reauth, reconfigure)
-│   ├── options_flow.py      # Options flow
 │   ├── schemas/             # probatio schemas
 │   │   ├── __init__.py      # Schema exports
-│   │   ├── config.py        # Config flow schemas
-│   │   └── options.py       # Options flow schemas
+│   │   └── config.py        # Config flow schemas
 │   └── validators/          # Input validation
 │       ├── __init__.py      # Validator exports
 │       └── credentials.py   # Credential validation
@@ -55,14 +55,13 @@ used by three or more entity classes, or an integration-wide utility.
 
 **Directory:** `coordinator/`
 
-The coordinator fetches the device state once per interval and hands the same payload to every
-entity, so no entity ever calls the API itself.
+The coordinator fetches every system of the account once per interval and hands the same
+`dict[mac, WripliDevice]` to every entity, so no entity ever calls the portal itself.
 
 **Core functionality:**
 
-- A fixed one-hour update interval (`UPDATE_INTERVAL`), chosen by the developer rather than the user
+- A fixed five-minute update interval (`UPDATE_INTERVAL`), chosen by the developer rather than the user
 - Translation of API client exceptions into `ConfigEntryAuthFailed` and `UpdateFailed`
-- Raising and clearing the repair issue for the deprecated API version
 
 **Key class:** `WripliDataUpdateCoordinator` (exported from `coordinator/__init__.py`)
 
@@ -79,12 +78,18 @@ push listener can be added as separate modules once they are needed — each sta
 
 **Directory:** `api/`
 
-Handles all communication with external APIs or devices. Implements:
+Wripli has no public API, so the client reads the `wripli.com` web portal the way a browser does
+([decision record](decisions/20261129-own-portal-client.md)):
 
-- Async HTTP requests using `aiohttp`
-- Connection management and timeouts
-- Authentication handling
-- Error translation to custom exceptions
+- Signs in through the portal's login form and keeps the session in the cookie jar of a session
+  of its own per config entry
+- Recognises an expired session by the redirect to the login page, signs in again and repeats the
+  request once
+- Reads the dashboard values by element id (`parser.py`), and vacation mode and the WiFi network
+  from the portal's helper endpoints
+- Sends commands as the same form posts the portal's buttons send
+- Translates failures into its own exceptions; a page that lost its expected shape raises
+  `WripliApiClientParseError` rather than producing a wrong value
 
 **Key class:** `WripliApiClient`
 
@@ -98,16 +103,19 @@ is organized modularly to support complex flows without becoming monolithic.
 **Structure:**
 
 - `config_flow.py`: Main flow (user setup, reauth, reconfigure)
-- `options_flow.py`: Options flow for post-setup configuration
 - `schemas/`: probatio schemas for all forms
 - `validators/`: Validation logic separated from flow logic
 
 **Supported flows:**
 
-- Initial user setup with validation
-- Options flow for the filter replacement threshold
-- Reauthentication flow for expired credentials
-- Reconfiguration of the stored credentials
+- Initial user setup, validated by a real sign-in
+- Reauthentication when the portal rejects the stored password
+- Reconfiguration of the password
+
+The portal exposes no account ID and an email address is not an acceptable unique ID, so entries
+carry none; a second entry for the same email address is refused by matching the entry data.
+Reauth and reconfigure ask for the password only, so they can never switch the entry to another
+account.
 
 A subentry flow goes in `config_flow_handler/subentry_flow.py` when the integration grows to
 need one; see `haci-config-flow`.
@@ -115,7 +123,6 @@ need one; see `haci-config-flow`.
 **Key classes:**
 
 - `WripliConfigFlowHandler` (main flow)
-- `WripliOptionsFlow` (options)
 
 ### Base Entity
 
@@ -123,8 +130,8 @@ need one; see `haci-config-flow`.
 
 Provides common functionality for all entities in the integration:
 
-- Device information
-- Unique ID generation
+- One device per system, identified by its MAC address (`format_mac`)
+- Unique IDs of the form `{mac}_{key}`
 - Coordinator integration
 - Availability tracking
 

@@ -4,9 +4,10 @@ Diagnostics support for wripli.
 https://contributors.home-assistant.io/core/integrations/diagnostics/
 """
 
+from dataclasses import asdict
 from typing import TYPE_CHECKING, Any
 
-from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
+from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
 from homeassistant.helpers.redact import async_redact_data
 
 if TYPE_CHECKING:
@@ -14,13 +15,8 @@ if TYPE_CHECKING:
 
     from .data import WripliConfigEntry
 
-TO_REDACT = {
-    CONF_PASSWORD,
-    CONF_USERNAME,
-    "api_key",
-    "serial_number",
-    "token",
-}
+# The device name is the location the owner gave it in the portal, usually a street address.
+TO_REDACT = {CONF_EMAIL, CONF_PASSWORD, "mac", "name", "ssid"}
 
 
 async def async_get_config_entry_diagnostics(
@@ -42,12 +38,12 @@ async def async_get_config_entry_diagnostics(
             "minor_version": entry.minor_version,
             "state": str(entry.state),
             "data": async_redact_data(entry.data, TO_REDACT),
-            "options": async_redact_data(entry.options, TO_REDACT),
         },
         "coordinator": {
             "last_update_success": coordinator.last_update_success,
             "update_interval": str(coordinator.update_interval),
             "last_exception": str(coordinator.last_exception) if coordinator.last_exception else None,
-            "data": async_redact_data(coordinator.data, TO_REDACT),
+            # A list, not the MAC-keyed mapping: redaction reaches values only, never keys.
+            "devices": [async_redact_data(asdict(device), TO_REDACT) for device in (coordinator.data or {}).values()],
         },
     }

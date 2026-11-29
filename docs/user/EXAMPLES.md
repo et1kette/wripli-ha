@@ -1,156 +1,99 @@
 # Examples
 
-This page provides ready-to-use examples for automations, dashboards, and blueprints
-with the Wripli custom integration.
+Ready-to-use automations and dashboard cards for the Wripli custom integration.
 
-Replace entity IDs like `sensor.device_name_*` with your actual entity IDs after
-setting up the integration.
+The entity IDs below assume a system named "Home" in the Wripli portal, so they start with `home_`. Replace that part
+with your own system's name after setting up the integration.
 
 ## Automations
 
-### Notify when a sensor exceeds a threshold
+### Tell me when the system reports a problem
 
 ```yaml
 automation:
-  - alias: "Alert when sensor is high"
+  - alias: "Water softener problem"
     trigger:
-      - trigger: numeric_state
-        entity_id: sensor.device_name_air_quality
-        above: 100
+      - trigger: state
+        entity_id: binary_sensor.home_problem
+        to: "on"
     action:
       - action: notify.notify
         data:
-          title: "Air quality alert"
-          message: "Sensor value exceeded 100!"
+          title: "Water softener"
+          message: "Wripli reports {{ states('sensor.home_errors') }} error(s)."
 ```
 
-### Turn on a switch when connectivity is lost
+### Turn on vacation mode when everyone leaves
 
 ```yaml
 automation:
-  - alias: "React to connectivity loss"
+  - alias: "Water softener vacation mode"
     trigger:
       - trigger: state
-        entity_id: binary_sensor.device_name_connectivity
-        to: "off"
+        entity_id: zone.home
+        to: "0"
         for:
-          minutes: 5
+          hours: 24
     action:
-      - action: switch.turn_off
+      - action: switch.turn_on
         target:
-          entity_id: switch.device_name_switch
+          entity_id: switch.home_vacation_mode
 ```
 
-### Call a service action on schedule
+### Warn about a possible leak
+
+Water flowing steadily in the middle of the night usually means a running toilet or a leak.
 
 ```yaml
 automation:
-  - alias: "Refresh the data every morning"
+  - alias: "Water flowing at night"
     trigger:
-      - trigger: time
-        at: "03:00:00"
+      - trigger: numeric_state
+        entity_id: sensor.home_current_flow
+        above: 0.5
+        for:
+          minutes: 30
+    condition:
+      - condition: time
+        after: "01:00:00"
+        before: "05:00:00"
     action:
-      - action: wripli.refresh_data
+      - action: notify.notify
         data:
-          config_entry_id: 01JG3T2Q6Z9K4V8P0N5R7X2M1A
-```
-
-### Use a blueprint for threshold alerts
-
-Save this as a blueprint file and import it in Home Assistant:
-
-```yaml
-blueprint:
-  name: Wripli — Threshold Alert
-  description: Send a notification when a sensor exceeds a configurable threshold.
-  domain: automation
-  input:
-    sensor_entity:
-      name: Sensor
-      selector:
-        entity:
-          domain: sensor
-          integration: wripli
-    threshold:
-      name: Threshold value
-      selector:
-        number:
-          min: 0
-          max: 1000
-    notify_target:
-      name: Notification service
-      default: notify.notify
-      selector:
-        text:
-
-trigger:
-  - trigger: numeric_state
-    entity_id: !input sensor_entity
-    above: !input threshold
-
-action:
-  - action: !input notify_target
-    data:
-      message: >-
-        {{ state_attr(trigger.entity_id, 'friendly_name') }}
-        exceeded {{ threshold }} (current value: {{ trigger.to_state.state }}).
+          message: "Water has been flowing for 30 minutes at {{ states('sensor.home_current_flow') }} gal/min."
 ```
 
 ## Dashboard Cards
 
-### Sensor value card
-
-```yaml
-type: sensor
-entity: sensor.device_name_air_quality
-name: Air Quality
-graph: line
-```
-
-### Device summary — entities card
+### System summary
 
 ```yaml
 type: entities
-title: My Device
+title: Water Softener
 entities:
-  - entity: sensor.device_name_air_quality
-    name: Air Quality
-  - entity: binary_sensor.device_name_connectivity
-    name: Connected
-  - entity: binary_sensor.device_name_filter
-    name: Filter Status
-  - entity: switch.device_name_switch
-    name: Power
-  - entity: select.device_name_fan_speed
-    name: Fan Speed
-  - entity: number.device_name_threshold
-    name: Threshold
+  - entity: sensor.home_water_used_today
+  - entity: sensor.home_current_flow
+  - entity: sensor.home_capacity_remaining
+  - entity: sensor.home_days_until_regeneration
+  - entity: binary_sensor.home_problem
+  - entity: switch.home_vacation_mode
+  - entity: button.home_regenerate_now
 ```
 
-### Status badge — multiple entities
+### Daily water usage
 
 ```yaml
-type: glance
-title: Device Status
+type: statistics-graph
+title: Water used per day
 entities:
-  - entity: binary_sensor.device_name_connectivity
-    name: Online
-  - entity: sensor.device_name_air_quality
-    name: Air Quality
-  - entity: binary_sensor.device_name_filter
-    name: Filter
-show_state: true
+  - sensor.home_water_used_today
+stat_types:
+  - max
+period: day
+days_to_show: 14
 ```
 
-### History graph
-
-```yaml
-type: history-graph
-title: Air Quality (last 24 h)
-entities:
-  - entity: sensor.device_name_air_quality
-hours_to_show: 24
-```
+**Water used today** can also be added to the water section of the energy dashboard.
 
 ## Related Documentation
 

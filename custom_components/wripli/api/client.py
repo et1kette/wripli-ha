@@ -1,7 +1,15 @@
-"""API client for wripli."""
+"""
+API client for the Wripli web portal.
+
+Wripli has no public API. The client signs in through the portal's login form, keeps the session in the cookie jar of
+the session it is given, and reads the same pages and endpoints the portal's own scripts use. A request without a valid
+session is answered with a redirect to the login page, which is how an expired session is recognised.
+"""
 
 import asyncio
+from dataclasses import replace
 from http import HTTPStatus
+import json
 import math
 import socket
 from typing import Any
@@ -9,40 +17,25 @@ from typing import Any
 import aiohttp
 from aiohttp import hdrs
 
-API_URL = "https://jsonplaceholder.typicode.com/posts/1"
-COMMAND_URL = "https://jsonplaceholder.typicode.com/posts"
-REQUEST_TIMEOUT = 10
-DEFAULT_RETRY_AFTER = 60
-
-FAN_SPEEDS = ("low", "medium", "high", "auto")
-SPEED_PERCENTAGES = {"low": 33, "medium": 66, "high": 100, "auto": 66}
-
-
-class WripliApiClientError(Exception):
-    """Base exception to indicate a general API error."""
-
-
-class WripliApiClientCommunicationError(
-    WripliApiClientError,
-):
-    """Exception to indicate a communication error with the API."""
-
-
-class WripliApiClientAuthenticationError(
-    WripliApiClientError,
-):
-    """Exception to indicate an authentication error with the API."""
-
-
-class WripliApiClientRateLimitError(
+from .exceptions import (
+    WripliApiClientAuthenticationError,
     WripliApiClientCommunicationError,
-):
-    """Exception to indicate the API asked for fewer requests."""
+    WripliApiClientError,
+    WripliApiClientRateLimitError,
+)
+from .parser import WripliDevice, is_login_page, parse_dashboard, parse_devices, parse_login_token
 
-    def __init__(self, message: str, retry_after: float) -> None:
-        """Keep the seconds the API asked to wait before the next request."""
-        super().__init__(message)
-        self.retry_after = retry_after
+BASE_URL = "https://wripli.com"
+LOGIN_PATH = "/Account/Login"
+DASHBOARD_PATH = "/home/CUST"
+VACATION_STATUS_PATH = "/home/GetOnVacationStatusAsync"
+SET_VACATION_PATH = "/home/SetOnVacationStatusAsync"
+SSID_PATH = "/Editor/_ValveSSIDPartial"
+MANUAL_REGEN_PATH = "/Editor/ManualRegen"
+SILENCE_ALARMS_PATH = "/Editor/SilenceAlarms"
+
+REQUEST_TIMEOUT = 20
+DEFAULT_RETRY_AFTER = 60
 
 
 def _retry_after(response: aiohttp.ClientResponse) -> float:
@@ -60,148 +53,234 @@ def _retry_after(response: aiohttp.ClientResponse) -> float:
     return seconds if math.isfinite(seconds) and seconds >= 0 else DEFAULT_RETRY_AFTER
 
 
-def _verify_response_or_raise(response: aiohttp.ClientResponse) -> None:
-    """
-    Verify that the API response is valid.
+def _redirects_to_login(response: aiohttp.ClientResponse) -> bool:
+    return response.status in (HTTPStatus.FOUND, HTTPStatus.SEE_OTHER) and LOGIN_PATH.lower() in (
+        response.headers.get(hdrs.LOCATION, "").lower()
+    )
 
-    Raises:
-        WripliApiClientAuthenticationError: For 401 and 403 responses.
-        WripliApiClientRateLimitError: For 429 responses.
-        aiohttp.ClientResponseError: For every other unsuccessful status.
 
-    """
-    if response.status in (HTTPStatus.UNAUTHORIZED, HTTPStatus.FORBIDDEN):
-        msg = "Invalid credentials"
-        raise WripliApiClientAuthenticationError(msg)
-    if response.status == HTTPStatus.TOO_MANY_REQUESTS:
-        msg = "Rate limited by the API"
-        raise WripliApiClientRateLimitError(msg, retry_after=_retry_after(response))
-    response.raise_for_status()
+class _SessionExpiredError(Exception):
+    """The portal redirected a request to its login page."""
 
 
 class WripliApiClient:
-    """
-    Stand-in for the client of a real device or service.
+    """Talk to the Wripli portal on behalf of one account."""
 
-    JSONPlaceholder is queried so that a real request happens on every poll, and its
-    response is turned into a device-shaped payload. The writable values are kept in
-    memory because the demo endpoint stores nothing; a real client sends them to the
-    device and reads them back on the next poll.
-    """
+    def __init__(self, email: str, password: str, session: aiohttp.ClientSession) -> None:
+        """
+        Initialize the API client.
 
-    def __init__(
-        self,
-        username: str,
-        password: str,
-        session: aiohttp.ClientSession,
-    ) -> None:
-        """Initialize the API client."""
-        self._username = username
+        Args:
+            email: The account's email address.
+            password: The account's password.
+            session: A session with its own cookie jar; the portal keeps the login in a cookie.
+
+        """
+        self._email = email
         self._password = password
         self._session = session
-        self._settings: dict[str, Any] = {
-            "fan_on": True,
-            "fan_speed": "auto",
-            "child_lock": False,
-            "led_display": True,
-            "target_humidity": 50.0,
-        }
-        self._filter_reset_offset = 0
+        self._logged_in = False
+        self._first_mac: str | None = None
+        self._login_lock = asyncio.Lock()
 
-    async def async_get_data(self) -> dict[str, Any]:
+    async def async_login(self) -> None:
         """
-        Fetch the current device state.
-
-        Returns:
-            The device state, keyed the way entities read it.
-
-        """
-        response = await self._api_wrapper(method="get", url=API_URL)
-        return self._build_payload(response)
-
-    async def async_set_fan_speed(self, speed: str) -> None:
-        """Set the fan speed."""
-        await self._async_patch(fan_speed=speed, fan_on=True)
-
-    async def async_set_fan_state(self, *, is_on: bool) -> None:
-        """Turn the fan on or off."""
-        await self._async_patch(fan_on=is_on)
-
-    async def async_set_target_humidity(self, humidity: float) -> None:
-        """Set the target humidity."""
-        await self._async_patch(target_humidity=humidity)
-
-    async def async_set_toggle(self, key: str, *, enabled: bool) -> None:
-        """Set one of the device's boolean settings."""
-        await self._async_patch(**{key: enabled})
-
-    async def async_reset_filter(self) -> None:
-        """Reset the filter timer."""
-        await self._api_wrapper(method="post", url=COMMAND_URL, data={"command": "reset_filter"})
-        self._filter_reset_offset = 0
-
-    async def _async_patch(self, **changes: Any) -> None:
-        """Send changed settings to the device and remember them."""
-        await self._api_wrapper(method="patch", url=API_URL, data=changes)
-        self._settings.update(changes)
-
-    def _build_payload(self, response: dict[str, Any]) -> dict[str, Any]:
-        """Derive a device-shaped payload from the demo endpoint's response."""
-        seed = int(response.get("userId", 1)) * 47 + int(response.get("id", 1)) * 13
-        fan_speed = str(self._settings["fan_speed"])
-        filter_life = max(0, 100 - (seed % 100) - self._filter_reset_offset)
-
-        return {
-            "model": "Blueprint Air Purifier",
-            "serial_number": f"BP-{seed:06d}",
-            "sw_version": "1.4.2",
-            "air_quality_index": seed % 501,
-            "pm25": round((seed * 0.37) % 300, 1),
-            "filter_life": filter_life,
-            "runtime": (seed * 12) % 10000,
-            "fan_on": self._settings["fan_on"],
-            "fan_speed": fan_speed,
-            "fan_percentage": SPEED_PERCENTAGES[fan_speed] if self._settings["fan_on"] else 0,
-            "child_lock": self._settings["child_lock"],
-            "led_display": self._settings["led_display"],
-            "target_humidity": self._settings["target_humidity"],
-        }
-
-    async def _api_wrapper(
-        self,
-        method: str,
-        url: str,
-        data: dict[str, Any] | None = None,
-    ) -> dict[str, Any]:
-        """
-        Perform a request and translate transport errors into client exceptions.
-
-        Returns:
-            The decoded JSON response.
+        Sign in through the portal's login form.
 
         Raises:
-            WripliApiClientAuthenticationError: If the credentials are rejected.
-            WripliApiClientRateLimitError: If the API asks for fewer requests.
+            WripliApiClientAuthenticationError: If the portal rejects the email or password.
+            WripliApiClientCommunicationError: If the portal cannot be reached or answers unexpectedly.
+
+        """
+        status, page, _ = await self._send(hdrs.METH_GET, LOGIN_PATH)
+        if status != HTTPStatus.OK:
+            msg = f"The login page answered with HTTP {status}"
+            raise WripliApiClientCommunicationError(msg)
+
+        status, page, response = await self._send(
+            hdrs.METH_POST,
+            LOGIN_PATH,
+            params={"ReturnUrl": "/"},
+            data={
+                "__RequestVerificationToken": parse_login_token(page),
+                "IsMobile": "False",
+                "Email": self._email,
+                "Password": self._password,
+            },
+        )
+        # A successful login redirects to the dashboard; a rejected one renders the form again.
+        if status in (HTTPStatus.FOUND, HTTPStatus.SEE_OTHER) and not _redirects_to_login(response):
+            self._logged_in = True
+            return
+        if status == HTTPStatus.OK and is_login_page(page):
+            msg = "The portal rejected the email or password"
+            raise WripliApiClientAuthenticationError(msg)
+        msg = f"The login answered with HTTP {status}"
+        raise WripliApiClientCommunicationError(msg)
+
+    async def async_get_devices(self) -> dict[str, WripliDevice]:
+        """
+        Fetch every device of the account with its current values.
+
+        Returns:
+            The devices, keyed by MAC address as the portal writes it.
+
+        """
+        # Every dashboard page lists all devices, so asking for a known one saves fetching the slow page twice.
+        params = {"macAddress": self._first_mac} if self._first_mac else None
+        page = await self._request(hdrs.METH_GET, DASHBOARD_PATH, params=params)
+        devices = parse_devices(page)
+        result = {
+            mac: await self.async_get_device(mac, name, page if mac == self._first_mac else None)
+            for mac, name in devices.items()
+        }
+        self._first_mac = next(iter(devices), None)
+        return result
+
+    async def async_get_device(self, mac: str, name: str, page: str | None = None) -> WripliDevice:
+        """
+        Fetch one device's dashboard values, vacation mode and WiFi network.
+
+        Args:
+            mac: The device's MAC address as the portal writes it.
+            name: The device's name.
+            page: The device's dashboard page when it was already fetched.
+
+        Returns:
+            The device as the dashboard shows it.
+
+        Raises:
+            WripliApiClientCommunicationError: If the vacation status is not the JSON the portal normally sends.
+
+        """
+        params = {"macAddress": mac}
+        if page is None:
+            page = await self._request(hdrs.METH_GET, DASHBOARD_PATH, params=params)
+        device = parse_dashboard(page, mac, name)
+        vacation, ssid = await asyncio.gather(
+            self._request_json(hdrs.METH_GET, VACATION_STATUS_PATH, params=params),
+            self._request(hdrs.METH_GET, SSID_PATH, params=params),
+        )
+        ssid = ssid.strip()
+        if not isinstance(vacation.get("onVacation"), bool):
+            msg = "The vacation status has no onVacation flag"
+            raise WripliApiClientCommunicationError(msg)
+        return replace(device, on_vacation=vacation["onVacation"], ssid=ssid or None)
+
+    async def async_set_vacation(self, mac: str, *, on_vacation: bool) -> None:
+        """
+        Turn vacation mode on or off.
+
+        Raises:
+            WripliApiClientError: If the portal reports that the change did not succeed.
+
+        """
+        result = await self._request_json(
+            hdrs.METH_POST,
+            SET_VACATION_PATH,
+            data={"macAddress": mac, "vacationModeOn": "true" if on_vacation else "false"},
+        )
+        if result.get("success") is not True:
+            msg = "The portal did not accept the vacation mode change"
+            raise WripliApiClientError(msg)
+
+    async def async_regenerate_now(self, mac: str) -> None:
+        """Start a regeneration immediately."""
+        await self._request(hdrs.METH_POST, MANUAL_REGEN_PATH, data={"macAddress": mac})
+
+    async def async_silence_alarms(self, mac: str) -> None:
+        """Silence the device's alarms."""
+        await self._request(hdrs.METH_POST, SILENCE_ALARMS_PATH, data={"macAddress": mac})
+
+    async def _request_json(self, method: str, path: str, **kwargs: Any) -> dict[str, Any]:
+        """
+        Perform an authenticated request whose answer is a JSON object.
+
+        Returns:
+            The decoded object.
+
+        Raises:
+            WripliApiClientCommunicationError: If the answer is not a JSON object.
+
+        """
+        text = await self._request(method, path, **kwargs)
+        try:
+            result = json.loads(text)
+        except ValueError as exception:
+            msg = f"{path} did not answer with JSON"
+            raise WripliApiClientCommunicationError(msg) from exception
+        if not isinstance(result, dict):
+            msg = f"{path} did not answer with a JSON object"
+            raise WripliApiClientCommunicationError(msg)
+        return result
+
+    async def _request(self, method: str, path: str, **kwargs: Any) -> str:
+        """
+        Perform a request that needs a session, signing in first or again when the portal asks for it.
+
+        Returns:
+            The response body.
+
+        Raises:
+            WripliApiClientAuthenticationError: If the portal still sends us to the login page after signing in.
+
+        """
+        for _ in range(2):
+            if not self._logged_in:
+                async with self._login_lock:
+                    if not self._logged_in:
+                        await self.async_login()
+            try:
+                return await self._authenticated(method, path, **kwargs)
+            except _SessionExpiredError:
+                self._logged_in = False
+        msg = "The portal keeps asking to sign in"
+        raise WripliApiClientAuthenticationError(msg)
+
+    async def _authenticated(self, method: str, path: str, **kwargs: Any) -> str:
+        """
+        Perform one request inside the current session.
+
+        Returns:
+            The response body.
+
+        Raises:
+            _SessionExpiredError: If the portal redirected to its login page.
+            WripliApiClientCommunicationError: For any other status than 200.
+
+        """
+        status, text, response = await self._send(method, path, **kwargs)
+        if _redirects_to_login(response):
+            raise _SessionExpiredError
+        if status != HTTPStatus.OK:
+            msg = f"{path} answered with HTTP {status}"
+            raise WripliApiClientCommunicationError(msg)
+        return text
+
+    async def _send(self, method: str, path: str, **kwargs: Any) -> tuple[int, str, aiohttp.ClientResponse]:
+        """
+        Perform a request without following redirects and translate transport errors into client exceptions.
+
+        Returns:
+            The status, the body and the response.
+
+        Raises:
+            WripliApiClientRateLimitError: If the portal asks for fewer requests.
             WripliApiClientCommunicationError: If the request does not complete.
-            WripliApiClientError: For any other failure.
 
         """
         try:
             async with (
                 asyncio.timeout(REQUEST_TIMEOUT),
-                self._session.request(method=method, url=url, json=data) as response,
+                self._session.request(method, f"{BASE_URL}{path}", allow_redirects=False, **kwargs) as response,
             ):
-                _verify_response_or_raise(response)
-                return await response.json()
-
+                if response.status == HTTPStatus.TOO_MANY_REQUESTS:
+                    msg = "Rate limited by the portal"
+                    raise WripliApiClientRateLimitError(msg, retry_after=_retry_after(response))
+                return response.status, await response.text(), response
         except TimeoutError as exception:
-            msg = f"Timeout error fetching information - {exception}"
+            msg = f"Timeout talking to the portal - {exception}"
             raise WripliApiClientCommunicationError(msg) from exception
         except (aiohttp.ClientError, socket.gaierror) as exception:
-            msg = f"Error fetching information - {exception}"
+            msg = f"Error talking to the portal - {exception}"
             raise WripliApiClientCommunicationError(msg) from exception
-        except WripliApiClientError:
-            raise
-        except Exception as exception:
-            msg = f"Unexpected error talking to the API - {exception}"
-            raise WripliApiClientError(msg) from exception
