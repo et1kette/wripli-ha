@@ -23,6 +23,7 @@ from .exceptions import (
     WripliApiClientAuthenticationError,
     WripliApiClientCommunicationError,
     WripliApiClientError,
+    WripliApiClientParseError,
     WripliApiClientRateLimitError,
 )
 from .parser import WripliDevice, is_login_page, parse_dashboard, parse_devices, parse_hourly_usage, parse_login_token
@@ -87,6 +88,7 @@ class WripliApiClient:
         self._logged_in = False
         self._first_mac: str | None = None
         self._login_lock = asyncio.Lock()
+        self._unreadable_hourly_usage: set[str] = set()
 
     async def async_login(self) -> None:
         """
@@ -159,7 +161,8 @@ class WripliApiClient:
             page: The device's dashboard page when it was already fetched.
 
         Returns:
-            The device as the dashboard shows it, with the water used taken from the hourly table.
+            The device as the dashboard shows it, with the water used taken from the hourly table; None when that table
+            is not the one for `usage_date` or misses an hour.
 
         Raises:
             WripliApiClientCommunicationError: If the vacation status is not the JSON the portal normally sends.
@@ -183,12 +186,22 @@ class WripliApiClient:
             msg = "The vacation status has no onVacation flag"
             raise WripliApiClientCommunicationError(msg)
 
-        hourly_usage = parse_hourly_usage(hourly_page, usage_date)
+        try:
+            hourly_usage = parse_hourly_usage(hourly_page, usage_date)
+        except WripliApiClientParseError as exception:
+            # Only the water used is unknown then; the other values on the page are still right.
+            if mac not in self._unreadable_hourly_usage:
+                self._unreadable_hourly_usage.add(mac)
+                _LOGGER.warning("Water used today is unknown until the hourly usage table can be read: %s", exception)
+            return replace(device, on_vacation=vacation["onVacation"], ssid=ssid or None, usage_date=usage_date)
+        if mac in self._unreadable_hourly_usage:
+            self._unreadable_hourly_usage.discard(mac)
+            _LOGGER.info("The hourly usage table can be read again")
         water_used = sum(hourly_usage)
-        if device.water_used_today != water_used:
+        if device.tile_water_used_today != water_used:
             _LOGGER.debug(
                 "The dashboard tile shows %s gallons used today, the hourly table for %s adds up to %s; using the table",
-                device.water_used_today,
+                device.tile_water_used_today,
                 usage_date.isoformat(),
                 water_used,
             )

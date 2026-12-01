@@ -76,7 +76,8 @@ updates **Water used today** only once an hour. To fetch the current state soone
 **Water used today** is the sum of the portal's hourly usage table, which publishes each hour about 15–20 minutes after
 it ends. Until 00:45 the sensor keeps showing yesterday's total, so the last hour before midnight is not lost; it then
 starts again from zero. Because each hour arrives late, water used between 11pm and midnight appears in the next day's
-bar on the energy dashboard.
+bar on the energy dashboard. "Today" follows the time zone set in Home Assistant, so it should be the time zone the
+water treatment system is in.
 
 ## Diagnostic Data
 

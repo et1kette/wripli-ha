@@ -16,6 +16,7 @@ from custom_components.wripli.api import WripliApiClientParseError
 from custom_components.wripli.api.client import BASE_URL, DASHBOARD_PATH, HOURLY_USAGE_PATH, LOGIN_PATH
 from custom_components.wripli.api.parser import HOURS_PER_DAY, parse_hourly_usage
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
+from homeassistant.const import STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
@@ -130,20 +131,26 @@ def test_hourly_usage_reads_every_hour_midnight_first(hourly_usage_page: Callabl
 
 
 @pytest.mark.parametrize(
-    "build",
+    ("day", "cell", "replacement"),
     [
-        pytest.param(lambda page: page(date(2026, 11, 27)), id="another_day"),
-        pytest.param(lambda page: page(DAY).replace("<td>14</td>", ""), id="hour_missing"),
-        pytest.param(lambda page: page(DAY).replace("<td>14</td>", "<td>-</td>"), id="not_a_number"),
-        pytest.param(lambda _: "", id="empty"),
+        pytest.param(date(2026, 11, 27), "", "", id="another_day"),
+        pytest.param(DAY, "<td>14</td>", "", id="hour_missing"),
+        pytest.param(DAY, "<td>14</td>", "<td>-</td>", id="not_a_number"),
     ],
 )
 def test_hourly_usage_rejects_a_table_it_cannot_trust(
-    hourly_usage_page: Callable[..., str], build: Callable[[Callable[..., str]], str]
+    hourly_usage_page: Callable[..., str], day: date, cell: str, replacement: str
 ) -> None:
     """A table for another day, or one without a number for every hour, is never read as the day's usage."""
+    page = hourly_usage_page(day)
     with pytest.raises(WripliApiClientParseError):
-        parse_hourly_usage(build(hourly_usage_page), DAY)
+        parse_hourly_usage(page.replace(cell, replacement) if cell else page, DAY)
+
+
+def test_hourly_usage_rejects_an_empty_answer() -> None:
+    """An empty answer is not a day without use."""
+    with pytest.raises(WripliApiClientParseError):
+        parse_hourly_usage("", DAY)
 
 
 async def test_water_used_comes_from_the_hourly_table(
@@ -196,15 +203,58 @@ async def test_yesterday_is_read_until_its_last_hour_is_published(
     assert asked == [asked_for]
 
 
-async def test_hourly_table_for_another_day_retries_setup(
+async def test_hourly_table_for_another_day_leaves_only_the_water_used_unknown(
     hass: HomeAssistant,
     aioclient_mock: AiohttpClientMocker,
     mock_portal: Callable[..., None],
     config_entry: MockConfigEntry,
     hourly_usage_page: Callable[..., str],
 ) -> None:
-    """When the portal answers with another day's table, the update fails instead of showing that day's use."""
+    """Another day's table never shows as today's use, and the device's other values stay available."""
     aioclient_mock.get(HOURLY_URL, text=hourly_usage_page(date(2020, 1, 1)))
+    mock_portal()
+    await _setup(hass, config_entry)
+
+    assert config_entry.state is ConfigEntryState.LOADED
+    assert hass.states.get(ENTITY_ID).state == STATE_UNKNOWN
+    assert hass.states.get("sensor.test_house_current_flow").state == "0.5"
+
+
+async def test_unreadable_hourly_table_is_logged_once_and_its_recovery_too(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    mock_portal: Callable[..., None],
+    config_entry: MockConfigEntry,
+    hourly_usage_page: Callable[..., str],
+    hourly_usage_answer: Callable[..., Any],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A table that cannot be read warns once, not on every poll, and says when it can be read again."""
+    aioclient_mock.get(HOURLY_URL, text=hourly_usage_page(date(2020, 1, 1)))
+    mock_portal()
+    await _setup(hass, config_entry)
+    await config_entry.runtime_data.coordinator.async_refresh()
+
+    assert caplog.text.count("Water used today is unknown") == 1
+
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(HOURLY_URL, side_effect=hourly_usage_answer())
+    mock_portal()
+    await config_entry.runtime_data.coordinator.async_refresh()
+    await hass.async_block_till_done()
+
+    assert "can be read again" in caplog.text
+    assert hass.states.get(ENTITY_ID).state == "44.0"
+
+
+async def test_unreachable_hourly_table_retries_setup(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    mock_portal: Callable[..., None],
+    config_entry: MockConfigEntry,
+) -> None:
+    """A table the portal does not deliver fails the update, as the other requests of a device do."""
+    aioclient_mock.get(HOURLY_URL, status=HTTPStatus.INTERNAL_SERVER_ERROR)
     mock_portal()
     await _setup(hass, config_entry)
 

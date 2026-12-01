@@ -29,7 +29,7 @@ HOURS_PER_DAY = 24
 # Element id of each dashboard tile, by the field it fills.
 _STAT_IDS = {
     "current_flow": "currentFlowRate",
-    "water_used_today": "todaysWaterUsage",
+    "tile_water_used_today": "todaysWaterUsage",
     "peak_flow_7d": "pastWeekPeakFlowRate",
     "capacity_remaining": "capacityRemaining",
 }
@@ -45,13 +45,15 @@ class WripliDevice:
     error_count: int | None
     days_to_regeneration: int | None
     current_flow: float | None
-    water_used_today: float | None
     peak_flow_7d: float | None
     capacity_remaining: float | None
+    # Only compared with the hourly table: for about fifteen minutes after 8am the tile shows an earlier day's total.
+    tile_water_used_today: float | None
     on_vacation: bool | None = None
     ssid: str | None = None
     usage_date: date | None = None
     hourly_usage: tuple[float, ...] | None = None
+    water_used_today: float | None = None
 
 
 def parse_login_token(page: str) -> str:
@@ -117,9 +119,9 @@ def parse_dashboard(page: str, mac: str, name: str) -> WripliDevice:
         error_count=_integer(_ERRORS.search(page)),
         days_to_regeneration=_integer(_DAYS_TO_REGEN.search(page)),
         current_flow=stats["current_flow"],
-        water_used_today=stats["water_used_today"],
         peak_flow_7d=stats["peak_flow_7d"],
         capacity_remaining=stats["capacity_remaining"],
+        tile_water_used_today=stats["tile_water_used_today"],
     )
 
 
@@ -140,7 +142,7 @@ def parse_hourly_usage(page: str, day: date) -> tuple[float, ...]:
 
     cells = [cell for row in _HOURLY_GALLONS_ROW.findall(page) for cell in _CELL.findall(row)]
     try:
-        hours = tuple(float(cell.strip().replace(",", "")) for cell in cells)
+        hours = tuple(_to_float(cell) for cell in cells)
     except ValueError as exception:
         msg = "The hourly usage table holds a value that is not a number"
         raise WripliApiClientParseError(msg) from exception
@@ -154,9 +156,20 @@ def _number(match: re.Match[str] | None) -> float | None:
     if match is None:
         return None
     try:
-        return float(match.group(1).replace(",", ""))
+        return _to_float(match.group(1))
     except ValueError:
         return None
+
+
+def _to_float(text: str) -> float:
+    """
+    Read a number as the portal writes it, with thousands separators.
+
+    Raises:
+        ValueError: If the text is not a number.
+
+    """
+    return float(text.strip().replace(",", ""))
 
 
 def _integer(match: re.Match[str] | None) -> int | None:

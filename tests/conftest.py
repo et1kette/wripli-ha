@@ -33,10 +33,6 @@ EMAIL = "owner@example.com"
 FIXTURE_DAY = "20261201"
 
 
-type HourlyUsagePage = Callable[..., str]
-type HourlyUsageAnswer = Callable[..., Callable[[str, URL, object], Coroutine[Any, Any, AiohttpClientMockResponse]]]
-
-
 def _hourly_usage_page(day: date, hours: Sequence[float] | None = None) -> str:
     """
     Return the hourly usage table for one day; `hours` replaces the fixture's 24 values.
@@ -71,7 +67,7 @@ def _hourly_usage_answer(
 
 
 @pytest.fixture
-def hourly_usage_page() -> HourlyUsagePage:
+def hourly_usage_page() -> Callable[..., str]:
     """
     Return a function building the hourly usage table: `(day, hours=None)`.
 
@@ -83,7 +79,7 @@ def hourly_usage_page() -> HourlyUsagePage:
 
 
 @pytest.fixture
-def hourly_usage_answer() -> HourlyUsageAnswer:
+def hourly_usage_answer() -> Callable[..., Callable[..., Coroutine[Any, Any, AiohttpClientMockResponse]]]:
     """
     Return a function building a mock answer that sends the asked-for day's table: `(hours=None)`.
 
