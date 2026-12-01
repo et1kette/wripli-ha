@@ -15,7 +15,8 @@
 #   - Anywhere else — the dev container included, where VS Code runs it for every new agent session — it runs
 #     script/setup/toolchain, which installs mise only where the environment belongs to the project, and tells the
 #     agent when the checkout still needs script/setup/bootstrap, without running that unasked. When the agent
-#     plugins this checkout installed fell behind the pin, it brings them up to date in the background.
+#     plugins this checkout installed fell behind the pin, it brings them up to date in the background, and it says
+#     when the haci rules files are older than the release the pinned major tag points at.
 #
 # A run already in progress, such as the dev container's own setup, is waited for rather than started again. Plain
 # stdout becomes context for the agent; everything else goes to stderr. Never fails a session: exits 0.
@@ -84,30 +85,42 @@ if resolve_venv_path >/dev/null 2>&1; then
 fi
 
 if [[ ${CLAUDE_CODE_REMOTE:-} == "true" ]]; then
-    # The hook may not see the process bootstrap runs in; a status or log written lately means it still runs.
-    if [[ $bootstrap == "failed" && "$(cat .local/bootstrap.status 2>/dev/null)" == "running" ]] &&
-        [[ -n "$(find .local/bootstrap.status .local/bootstrap.log -mmin -10 2>/dev/null)" ]]; then
-        bootstrap="running"
-    fi
     if [[ $bootstrap == "running" ]]; then
         note "the cloud setup is already running"
-    elif [[ $bootstrap == "failed" ]]; then
+        exit 0
+    fi
+    # Once per boot: a later start on this machine (resume, compaction) finds this boot's run done, while the run a
+    # snapshot carried predates the boot.
+    if [[ $bootstrap == "done" && $have_venv -eq 1 ]] && ! _written_before_boot .local/bootstrap.status; then
+        note "cloud session already set up; nothing to start"
+        exit 0
+    fi
+    # Every session, also one whose snapshot holds a finished environment from before the last pull: the install is
+    # quick when nothing changed, and below the hook's own 180-second limit, so the rest still runs when it hangs.
+    mkdir -p .local
+    if timeout 120 script/setup/agent-plugins --strict >.local/agent-plugins.log 2>&1; then
+        note "agent plugins installed before the session's skills are read"
+    else
+        echo "Installing the agent plugins failed (.local/agent-plugins.log). A haci-* skill the routing table in" \
+            "AGENTS.md names may be missing from your skill list; read its SKILL.md under" \
+            "$HOME/.claude/plugins/marketplaces/*/plugins/*/skills/ instead."
+    fi
+    # A failure the snapshot carried is retried: the setup script reports it and leaves the rest to the sessions.
+    if [[ $bootstrap == "failed" ]] && ! _written_before_boot .local/bootstrap.status; then
         echo "The background run of script/setup/bootstrap failed; .local/bootstrap.log says why. Fix it and run" \
             "script/setup/bootstrap again before script/test, script/lint, script/type-check or script/develop."
-    elif [[ $have_venv -eq 1 ]]; then
-        note "cloud session already set up; nothing to start"
-    else
-        mkdir -p .local
-        # Below the hook's own 180-second limit, so bootstrap still starts when the install hangs.
-        if timeout 120 script/setup/agent-plugins >.local/agent-plugins.log 2>&1 &&
-            grep -q "^✓ Claude Code" .local/agent-plugins.log; then
-            note "agent plugins installed before the session's skills are read"
-        else
-            echo "Installing the agent plugins failed (.local/agent-plugins.log). A haci-* skill the routing table in" \
-                "AGENTS.md names may be missing from your skill list; read its SKILL.md under" \
-                "$HOME/.claude/plugins/marketplaces/*/plugins/*/skills/ instead."
-        fi
+        exit 0
+    fi
+    # The plugins are in already, so bootstrap only checks them.
+    (
+        export INSTALL_AGENT_PLUGINS=0
         in_background bootstrap
+    )
+    if [[ $have_venv -eq 1 ]]; then
+        echo "The development environment from this cloud environment's snapshot is being brought up to date in the" \
+            "background; .local/bootstrap.status reads running, done or failed. Wait for done before running" \
+            "script/test, script/lint, script/type-check or script/develop."
+    else
         echo "The development environment is being set up in the background (mise, the pinned tools, Home Assistant" \
             "and its test dependencies; several minutes). .local/bootstrap.status reads running, done or failed," \
             "and .local/bootstrap.log has the progress. Wait for done before running script/test, script/lint," \
@@ -131,6 +144,10 @@ if [[ $bootstrap != "running" && "$(run_state agent-plugins)" != "running" && -x
     echo "The agent plugins this checkout installed are at another release than .claude/settings.json pins;" \
         "script/setup/agent-plugins is updating them in the background (.local/agent-plugins.log). Skills of the" \
         "pinned release load from the next session on."
+fi
+if [[ -x script/haci-vendor ]] && rules="$(python3 script/.lib/haci_vendor.py --behind 2>/dev/null)"; then
+    echo "The ${rules#the }. The haci Rules Update workflow opens a pull request for them each week;" \
+        "script/haci-vendor copies them now, when a task depends on the newer rules."
 fi
 
 if [[ $have_venv -eq 0 ]]; then
