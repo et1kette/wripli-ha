@@ -4,6 +4,84 @@ What an integration repository has to do by hand because template sync cannot do
 for the `skipped` list in `.agents/blueprint-update.json`, the date it entered the blueprint, and a check that passes
 once it is done. Run the check from the repository root.
 
+## `project-skills-in-agents` — 2026-11-30
+
+**Check:** `! for d in .agents/skills/*/; do n=$(basename "$d"); case $n in blueprint-* | ha-*) ;; *) grep -q "skills/$n/SKILL.md" AGENTS.md || echo "$n" ;; esac; done | grep -q .`
+
+Every template sync replaces `.agents/skills/README.md`, so a row for a skill of your own that you added there is gone
+after each sync, and `script/skills-check` reports it as unlisted. In an initialised repository it now accepts a skill
+whose prefix the blueprint does not ship from `AGENTS.md` instead:
+
+1. For each skill of your own in `.agents/skills/`, add a row with a link to its `SKILL.md` to the routing table in
+   `AGENTS.md`, and remove the row from `.agents/skills/README.md` if it is still there.
+
+## `user-docs-mapping` — 2026-11-30
+
+**Check:** `grep -q 'docs-installation-instructions' AGENTS.md`
+
+`blueprint.markdown` maps the Quality Scale `docs-*` rules to `README.md` and `docs/user/`. A repository whose user
+documentation lives elsewhere — its own documentation site, an imported layout — now names its own pages instead:
+
+1. Where `docs/user/` does not hold the user documentation, add to `AGENTS.md` which of your pages meets which
+   `docs-*` rule, in the shape of the table in `.agents/instructions/blueprint.markdown.instructions.md`.
+2. Where it does, the blueprint's table applies as it is: add `user-docs-mapping` to `skipped`.
+
+## `haci-major-pin` — 2026-11-30
+
+**Check:** `test -f .github/workflows/haci-rules.yml && grep -q 'haci Rules Update' AGENTS.md && grep -q 'haci-vendor: [^ ]*@v[0-9]*\.' .agents/instructions/haci.tests.instructions.md`
+
+The agent settings now pin the haci skills to their major tag `v1`, which moves with every 1.x release; the sync brings
+the four settings files, the session-start hook and the scripts. What it cannot bring:
+
+1. Copy `.github/workflows/haci-rules.yml` from the blueprint. Workflow files reach a repository through the sync only
+   with `TEMPLATE_SYNC_TARGET_PAT`, and this one opens the pull request that keeps
+   `.agents/instructions/haci.*.instructions.md` at the release `v1` points at.
+2. In `AGENTS.md` › _Agent plugins_, change "pinned to one tag" to "pinned to the major tag `v1`", and say that the
+   rules files follow the release that tag points at through the weekly haci Rules Update pull request;
+   `script/blueprint-update` shows the blueprint's wording.
+3. Run `script/haci-vendor` and commit the rules files, whose marker then names the release.
+
+## `template-sync-pr-outputs` — 2026-11-29
+
+**Check:** `grep -q 'steps.sync.outputs.pr_branch' .github/workflows/template-sync.yml && grep -q 'prune-blueprint --apply --base' .github/workflows/template-sync.yml && grep -q 'is_pr_cleanup: true' .github/workflows/template-sync.yml`
+
+The steps after the sync worked on the oldest open sync pull request instead of the one the run created, and the
+prune step did not know the base branch, so it could neither keep files the project already had nor carry its own
+lines over. `template-sync.yml` is excluded from the sync:
+
+1. Copy the blueprint's changes to _Sync from blueprint template_ (`id: sync`, `is_pr_cleanup: true`), _Keep this
+   repository's newer versions_ and _Drop blueprint-only files_ (both read `steps.sync.outputs`, the prune step passes
+   `--base`); `script/blueprint-update` shows them in context.
+2. Close the template sync pull requests that are still open; the next run opens one with the blueprint's whole
+   state.
+
+## `project-owned-ignores` — 2026-11-29
+
+**Check:** `script/markdown-check >/dev/null 2>&1 && test -f .claude/settings.project.json`
+
+Markdown a project keeps away from Prettier and markdownlint now lives in `.markdownignore`, and its own Claude Code
+allow rules in `.claude/settings.project.json`; the sync replaces `.prettierignore`, `.markdownlint-cli2.jsonc` and
+`.claude/settings.json`. A sync with the step above carries the ignores over by itself and names the allow rules in
+its pull request. Where a sync merged before that, both were dropped:
+
+1. Find the last commit before that sync was merged, for example `git log --oneline -- .markdownignore` and the
+   commit before the one that added the file.
+2. Run `script/prune-blueprint --apply --base <that commit>`. It writes the lines that commit's `.prettierignore` and
+   `.markdownlint-cli2.jsonc` had and the blueprint's lack into `.markdownignore`; remove any you had added by hand.
+3. It also names each allow rule that commit's `.claude/settings.json` had and the blueprint's lacks. Some are rules
+   the blueprint withdrew; move only your own into `.claude/settings.project.json`, then run `script/setup/bootstrap`.
+
+## `retired-skills` — 2026-11-29
+
+**Check:** `! script/prune-blueprint 2>&1 | grep -q 'which the blueprint retired'`
+
+The sync adds and updates files but never deletes one, so the skills that moved into the haci plugins stayed in
+`.agents/skills/` next to them. `script/prune-blueprint` now removes them, on the sync branch too, unless
+`.templatesyncignore` lists a copy you keep. This replaces the deletion in the `haci-*` steps below; their `AGENTS.md`
+changes still apply.
+
+1. Run `script/prune-blueprint --apply`.
+
 ## `haci-publish-skills` — 2026-11-25
 
 **Check:** `test ! -e .agents/skills/ha-marketplace && test ! -e .agents/skills/ha-release && ! grep -qE 'skills/ha-(marketplace|release)/' AGENTS.md && grep -q 'blueprint-release' AGENTS.md`
