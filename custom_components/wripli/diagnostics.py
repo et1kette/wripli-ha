@@ -15,8 +15,9 @@ if TYPE_CHECKING:
 
     from .data import WripliConfigEntry
 
-# The device name is the location the owner gave it in the portal, usually a street address.
-TO_REDACT = {CONF_EMAIL, CONF_PASSWORD, "mac", "name", "ssid"}
+# The device name is the location the owner gave it in the portal, usually a street address. Water use hour by hour
+# shows when someone is at home.
+TO_REDACT = {CONF_EMAIL, CONF_PASSWORD, "mac", "name", "ssid", "hourly_usage"}
 
 
 async def async_get_config_entry_diagnostics(

@@ -1,17 +1,21 @@
 """Shared fixtures for the wripli tests."""
 
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Coroutine, Generator, Sequence
+from datetime import date, datetime
 import functools
 import logging
+import re
 from typing import Any
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, load_fixture
-from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
+from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker, AiohttpClientMockResponse
+from yarl import URL
 
 from custom_components.wripli.api.client import (
     BASE_URL,
     DASHBOARD_PATH,
+    HOURLY_USAGE_PATH,
     LOGIN_PATH,
     MANUAL_REGEN_PATH,
     SET_VACATION_PATH,
@@ -25,6 +29,65 @@ from homeassistant.core import HomeAssistant
 from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
 
 EMAIL = "owner@example.com"
+# The day the hourly usage fixture was written for; the mock rewrites it to the day each request asks for.
+FIXTURE_DAY = "20261201"
+
+
+def _hourly_usage_page(day: date, hours: Sequence[float] | None = None) -> str:
+    """
+    Return the hourly usage table for one day; `hours` replaces the fixture's 24 values.
+
+    Returns:
+        The page.
+
+    """
+    page = load_fixture("hourly_usage.html").replace(FIXTURE_DAY, f"{day:%Y%m%d}")
+    if hours is None:
+        return page
+    values = iter(hours)
+    return re.sub(r"<td>\d+</td>", lambda _: f"<td>{next(values):g}</td>", page)
+
+
+def _hourly_usage_answer(
+    hours: Sequence[float] | None = None,
+) -> Callable[[str, URL, object], Coroutine[Any, Any, AiohttpClientMockResponse]]:
+    """
+    Return a mock answer that sends the table of the day the request asks for, as the portal does.
+
+    Returns:
+        The answer, for `AiohttpClientMocker.get(side_effect=...)`.
+
+    """
+
+    async def answer(method: str, url: URL, data: object) -> AiohttpClientMockResponse:
+        day = datetime.strptime(url.query["date"], "%m/%d/%Y").date()
+        return AiohttpClientMockResponse(method, url, text=_hourly_usage_page(day, hours))
+
+    return answer
+
+
+@pytest.fixture
+def hourly_usage_page() -> Callable[..., str]:
+    """
+    Return a function building the hourly usage table: `(day, hours=None)`.
+
+    Returns:
+        The function.
+
+    """
+    return _hourly_usage_page
+
+
+@pytest.fixture
+def hourly_usage_answer() -> Callable[..., Callable[..., Coroutine[Any, Any, AiohttpClientMockResponse]]]:
+    """
+    Return a function building a mock answer that sends the asked-for day's table: `(hours=None)`.
+
+    Returns:
+        The function.
+
+    """
+    return _hourly_usage_answer
 
 
 def _answer_portal(aioclient_mock: AiohttpClientMocker, *, dashboard: str | None = None) -> None:
@@ -32,6 +95,7 @@ def _answer_portal(aioclient_mock: AiohttpClientMocker, *, dashboard: str | None
     aioclient_mock.get(f"{BASE_URL}{LOGIN_PATH}", text=load_fixture("login.html"))
     aioclient_mock.post(f"{BASE_URL}{LOGIN_PATH}", status=302, headers={"Location": "/"})
     aioclient_mock.get(f"{BASE_URL}{DASHBOARD_PATH}", text=dashboard or load_fixture("dashboard.html"))
+    aioclient_mock.get(f"{BASE_URL}{HOURLY_USAGE_PATH}", side_effect=_hourly_usage_answer())
     aioclient_mock.get(f"{BASE_URL}{VACATION_STATUS_PATH}", json={"onVacation": False})
     aioclient_mock.get(f"{BASE_URL}{SSID_PATH}", text="ExampleNet")
     aioclient_mock.post(f"{BASE_URL}{SET_VACATION_PATH}", json={"success": True})

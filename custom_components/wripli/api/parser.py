@@ -6,6 +6,7 @@ element id the portal's own scripts use, so a layout change that keeps the ids k
 """
 
 from dataclasses import dataclass
+from datetime import date
 import html
 import json
 import re
@@ -20,11 +21,15 @@ _ERRORS = re.compile(r'id="statusButtonText".*?(\d+)\s+Errors?', re.DOTALL)
 _DAYS_TO_REGEN = re.compile(r"Days remaining to Regen:\s*<span[^>]*>\s*(\d+)\s*</span>")
 _MODEL = re.compile(r'<p class="font-weight-bold">([^<]+)</p>\s*(?:<p>\s*</p>\s*)*</aside>')
 _STAT = r'id="{}".*?class="stat-number[^"]*">\s*([-\d.,]+)\s*<'
+_HOURLY_DAY = re.compile(r'id="HourlyGeneralData(\d{8})"')
+_HOURLY_GALLONS_ROW = re.compile(r"<th>\s*GALS\s*</th>(.*?)</tr>", re.DOTALL)
+_CELL = re.compile(r"<td[^>]*>(.*?)</td>", re.DOTALL)
+HOURS_PER_DAY = 24
 
 # Element id of each dashboard tile, by the field it fills.
 _STAT_IDS = {
     "current_flow": "currentFlowRate",
-    "water_used_today": "todaysWaterUsage",
+    "tile_water_used_today": "todaysWaterUsage",
     "peak_flow_7d": "pastWeekPeakFlowRate",
     "capacity_remaining": "capacityRemaining",
 }
@@ -40,11 +45,15 @@ class WripliDevice:
     error_count: int | None
     days_to_regeneration: int | None
     current_flow: float | None
-    water_used_today: float | None
     peak_flow_7d: float | None
     capacity_remaining: float | None
+    # Only compared with the hourly table: for about fifteen minutes after 8am the tile shows an earlier day's total.
+    tile_water_used_today: float | None
     on_vacation: bool | None = None
     ssid: str | None = None
+    usage_date: date | None = None
+    hourly_usage: tuple[float, ...] | None = None
+    water_used_today: float | None = None
 
 
 def parse_login_token(page: str) -> str:
@@ -110,19 +119,57 @@ def parse_dashboard(page: str, mac: str, name: str) -> WripliDevice:
         error_count=_integer(_ERRORS.search(page)),
         days_to_regeneration=_integer(_DAYS_TO_REGEN.search(page)),
         current_flow=stats["current_flow"],
-        water_used_today=stats["water_used_today"],
         peak_flow_7d=stats["peak_flow_7d"],
         capacity_remaining=stats["capacity_remaining"],
+        tile_water_used_today=stats["tile_water_used_today"],
     )
+
+
+def parse_hourly_usage(page: str, day: date) -> tuple[float, ...]:
+    """
+    Read the gallons used in each hour of one day, midnight first, from the hourly usage table.
+
+    Hours that have not been reported yet read 0, the same as an hour without use.
+
+    Raises:
+        WripliApiClientParseError: If the table is for another day or does not hold one value for each hour.
+
+    """
+    shown = _HOURLY_DAY.search(page)
+    if shown is None or shown.group(1) != f"{day:%Y%m%d}":
+        msg = f"The hourly usage table is not the one for {day.isoformat()}"
+        raise WripliApiClientParseError(msg)
+
+    cells = [cell for row in _HOURLY_GALLONS_ROW.findall(page) for cell in _CELL.findall(row)]
+    try:
+        hours = tuple(_to_float(cell) for cell in cells)
+    except ValueError as exception:
+        msg = "The hourly usage table holds a value that is not a number"
+        raise WripliApiClientParseError(msg) from exception
+    if len(hours) != HOURS_PER_DAY:
+        msg = f"The hourly usage table holds {len(hours)} values instead of one for each hour"
+        raise WripliApiClientParseError(msg)
+    return hours
 
 
 def _number(match: re.Match[str] | None) -> float | None:
     if match is None:
         return None
     try:
-        return float(match.group(1).replace(",", ""))
+        return _to_float(match.group(1))
     except ValueError:
         return None
+
+
+def _to_float(text: str) -> float:
+    """
+    Read a number as the portal writes it, with thousands separators.
+
+    Raises:
+        ValueError: If the text is not a number.
+
+    """
+    return float(text.strip().replace(",", ""))
 
 
 def _integer(match: re.Match[str] | None) -> int | None:

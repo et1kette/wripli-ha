@@ -25,6 +25,9 @@ decision below — read it before changing how the client signs in or which page
 - **Commands post the form the portal's button sends**, field for field; check the page's script before adding one.
   Only actions the portal shows a consumer account belong here — the dealer view's soft reset and alarm-time reset do
   not.
+- **Water used comes from the hourly usage table, never the dashboard's "used today" tile.** For about fifteen minutes
+  after 8am the tile shows the total of an earlier day, and a `total_increasing` sensor counts that jump and the fall
+  back as real use. The table carries its date in its element id; a table for another day is a parse error.
 - **Test pages are written by hand.** A saved portal page holds the owner's name, address, phone number, email and
   MAC address; copy its structure into `tests/fixtures/` with made-up values, never the file itself.
 
