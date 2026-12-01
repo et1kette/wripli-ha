@@ -15,6 +15,7 @@ from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 from custom_components.wripli.api.client import BASE_URL, DASHBOARD_PATH, LOGIN_PATH
 from custom_components.wripli.api.live import (
     ABORT_PATH,
+    CHECK_IN_INTERVAL,
     CONNECT_PATH,
     NEGOTIATE_PATH,
     REPORT_TIMEOUT,
@@ -31,6 +32,7 @@ from homeassistant.core import HomeAssistant
 pytestmark = pytest.mark.usefixtures("live_connection", "short_first_report_wait")
 
 MAC = "AABBCCDDEEFF"
+OTHER_MAC = "112233445566"
 FLOW = "sensor.test_house_current_flow"
 CAPACITY = "sensor.test_house_capacity_remaining"
 NO_RECONNECT_DELAY = patch("custom_components.wripli.api.live.RECONNECT_DELAY_MIN", 0)
@@ -235,31 +237,52 @@ async def test_overlong_line_opens_a_new_connection(
         assert len(portal_calls("GET", NEGOTIATE_PATH)) >= 2
 
 
-async def test_silent_device_is_checked_in_again_while_another_reports() -> None:
-    """With several devices, one that stays silent is checked in again instead of staying unknown."""
-    sent: list[dict[str, Any]] = []
+async def _read_stream(lines: list[bytes], times: list[float]) -> list[tuple[list[str], int]]:
+    """
+    Run the stream reader for two devices over `lines`, the clock reading `times`; the first is the connect time.
+
+    Returns:
+        The CheckIn calls sent, as (arguments, call id).
+
+    """
+    sent: list[tuple[list[str], int]] = []
 
     async def request(method: str, path: str, **kwargs: Any) -> str:
         if path == SEND_PATH:
-            sent.append(json.loads(kwargs["data"]["data"]))
+            call = json.loads(kwargs["data"]["data"])
+            sent.append((call["A"], call["I"]))
         return ""
 
-    lines = [b"data: initialized\n", f"data: {_report(MAC, 0.3, 226, -57)}\n".encode(), b"data: {}\n", b""]
     stream = MagicMock()
     stream.content.readline = AsyncMock(side_effect=lines)
     connection = WripliLiveConnection(
         MagicMock(), BASE_URL, request=request, request_json=AsyncMock(), send=AsyncMock()
     )
-
-    # Connected at 0; the lines arrive at 0, 10 and REPORT_TIMEOUT + 5, when only the second device has stayed silent.
     with (
-        patch("custom_components.wripli.api.live._now", side_effect=[0, 0, 10, REPORT_TIMEOUT + 5]),
+        patch("custom_components.wripli.api.live._now", side_effect=times),
         pytest.raises(_ConnectionEndedError),
     ):
         # The integration's test account has one device, so only the reader itself can show two.
-        await connection._async_read(stream, [MAC, "112233445566"], {}, lambda _: None)  # noqa: SLF001
+        await connection._async_read(stream, [MAC, OTHER_MAC], {}, lambda _: None)  # noqa: SLF001
+    return sent
 
-    assert [(call["A"], call["I"]) for call in sent] == [([MAC], 0), (["112233445566"], 1), (["112233445566"], 2)]
+
+async def test_devices_are_checked_in_again_every_minute() -> None:
+    """A device stops reporting about two minutes after a CheckIn, so every device is checked in again each minute."""
+    lines = [b"data: initialized\n", f"data: {_report(MAC, 0.3, 226, -57)}\n".encode(), b"data: {}\n", b""]
+
+    sent = await _read_stream(lines, [0, 0, 10, CHECK_IN_INTERVAL + 5])
+
+    assert sent == [([MAC], 0), ([OTHER_MAC], 1), ([MAC], 2), ([OTHER_MAC], 3)]
+
+
+async def test_connection_without_reports_ends() -> None:
+    """When no device reported for REPORT_TIMEOUT in spite of the CheckIns, the connection ends for a new one."""
+    lines = [b"data: initialized\n", b"data: {}\n", b"data: {}\n"]
+
+    sent = await _read_stream(lines, [0, 0, 30, REPORT_TIMEOUT + 1])
+
+    assert sent == [([MAC], 0), ([OTHER_MAC], 1)]
 
 
 async def test_report_expires_without_waiting_for_the_next_update(

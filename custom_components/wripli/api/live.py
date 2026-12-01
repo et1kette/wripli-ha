@@ -3,8 +3,9 @@ Receive devices' current values from the portal's live connection.
 
 The portal's dashboard renders current flow and capacity remaining from the device's last report, which can be hours
 old. Its page then opens an ASP.NET SignalR 2 hub with the server-sent events transport and asks each device to check
-in, after which the device reports every few seconds on its own, between the hub's keep-alive messages. This module speaks
-just enough of that protocol to keep such a connection open, and opens a new one whenever it drops or goes quiet.
+in, after which the device reports every few seconds for a while, between the hub's keep-alive messages. This module
+speaks just enough of that protocol to keep such a connection open, checking the devices in every minute, and opens a
+new one whenever it drops or goes quiet.
 """
 
 import asyncio
@@ -37,8 +38,10 @@ CONNECTION_DATA = json.dumps([{"name": HUB}], separators=(",", ":"))
 
 # The hub sends a keep-alive well within its 20 second KeepAliveTimeout; silence beyond this means the stream is dead.
 SILENCE_TIMEOUT = 40
-# Devices report every few seconds once checked in; one silent this long is checked in again, and when every device
-# is silent this long, a new connection is opened.
+# A device checked in only once stopped reporting about two minutes later (seen 2026-12-01); the portal's page script
+# checks in on start and every 60 seconds, and so does this module.
+CHECK_IN_INTERVAL = 60
+# When no device reported for this long in spite of the CheckIns, a new connection is opened.
 REPORT_TIMEOUT = 120
 RECONNECT_DELAY_MIN = 5
 RECONNECT_DELAY_MAX = 300
@@ -174,15 +177,14 @@ class WripliLiveConnection:
         on_report: ReportCallback,
     ) -> None:
         """
-        Read the event stream, checking the devices in once it is initialized and again where one falls silent.
+        Read the event stream, checking the devices in once it is initialized and every CHECK_IN_INTERVAL after.
 
         Raises:
             _ConnectionEndedError: If the stream ends, or no device reported within REPORT_TIMEOUT.
 
         """
-        connected = _now()
-        # When each device last reported or was checked in, by MAC address in upper case.
-        last_heard: dict[str, float] = {}
+        last_report = _now()
+        checked_in: float | None = None
         call_ids = itertools.count()
         content = stream.content
         while True:
@@ -198,17 +200,16 @@ class WripliLiveConnection:
                 if message == "initialized":
                     await self._request(hdrs.METH_GET, START_PATH, params=params)
                     await self._async_check_in(macs, params, call_ids)
-                    last_heard = dict.fromkeys((mac.upper() for mac in macs), now)
+                    checked_in = now
                 elif reports := parse_live_values(message):
-                    last_heard.update(dict.fromkeys(reports, now))
+                    last_report = now
                     on_report(reports)
-            silent = [mac for mac in macs if now - last_heard.get(mac.upper(), connected) > REPORT_TIMEOUT]
-            if silent and len(silent) == len(macs):
+            if now - last_report > REPORT_TIMEOUT:
                 msg = f"No device reported for {REPORT_TIMEOUT} seconds"
                 raise _ConnectionEndedError(msg)
-            if silent:
-                await self._async_check_in(silent, params, call_ids)
-                last_heard.update(dict.fromkeys((mac.upper() for mac in silent), now))
+            if checked_in is not None and now - checked_in >= CHECK_IN_INTERVAL:
+                await self._async_check_in(macs, params, call_ids)
+                checked_in = now
 
     async def _async_check_in(self, macs: list[str], params: dict[str, str], call_ids: Iterator[int]) -> None:
         """Send each device the CheckIn call the portal's page sends."""

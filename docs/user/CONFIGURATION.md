@@ -74,7 +74,8 @@ The integration reads the Wripli portal every five minutes; the interval is not 
 updates **Water used today** only once an hour. To fetch the current state sooner, call the `refresh_data` action.
 
 **Current flow** and **Capacity remaining** come from the system itself, every few seconds: the integration keeps the
-portal's live connection open, as the portal's page does while you look at it, and shows each report as it arrives.
+portal's live connection open, as the portal's page does while you look at it, asks the system to report every
+minute, and shows each report as it arrives.
 While that connection is down — the system is offline, for example — both show as unknown rather than the values the
 portal last stored, which can be hours out of date; the integration keeps reconnecting, and the log says so once.
 The system now and then reports a capacity of 0 for a single report; **Capacity remaining** shows 0 only once three

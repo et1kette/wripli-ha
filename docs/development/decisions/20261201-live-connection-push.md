@@ -19,7 +19,8 @@ toilet refill. [20261129-own-portal-client](20261129-own-portal-client.md) had l
 
 The client keeps one live connection per account open for as long as the config entry is loaded, over the server-sent
 events transport the portal's page uses, through the session that already holds the login. It checks every device in
-once per connection and hands each report to the coordinator, which updates the entities without restarting the
+every minute, as the portal's page script does — on the developer's device, a single CheckIn gave reports for about
+two minutes only — and hands each report to the coordinator, which updates the entities without restarting the
 five-minute update. A dropped or quiet connection is replaced after a delay that doubles up to five minutes.
 
 The protocol is spoken directly — negotiate, connect, start, send, abort — rather than through a library: no

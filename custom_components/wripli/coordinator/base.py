@@ -30,7 +30,7 @@ UPDATE_INTERVAL = timedelta(minutes=5)
 # The portal publishes each hour 15-20 minutes after it ends. Reading yesterday's table until then keeps its last hour,
 # which would otherwise never reach Home Assistant.
 USAGE_DAY_GRACE = timedelta(minutes=45)
-# Devices report every few seconds while the live connection is open; an older report is no longer current flow.
+# Devices report every few seconds while they are checked in; an older report is no longer current flow.
 LIVE_REPORT_MAX_AGE = timedelta(seconds=60)
 # A single report of 0 capacity between normal values is a glitch; this many in a row is a real 0.
 ZERO_CAPACITY_REPORTS = 3
