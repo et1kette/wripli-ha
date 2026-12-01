@@ -6,5 +6,8 @@
     "owner": "et1kette",
     "repository": "wripli-ha",
     "author": "et1kette"
-  }
+  },
+  "skipped": [
+    "user-docs-mapping"
+  ]
 }
