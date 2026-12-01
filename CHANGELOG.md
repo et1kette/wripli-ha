@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.1](https://github.com/et1kette/wripli-ha/compare/v0.2.0...v0.2.1) (2026-12-01)
+
+
+### 🐛 Fixed
+
+* read water used today from the hourly usage table ([#7](https://github.com/et1kette/wripli-ha/issues/7)) ([a2d34fa](https://github.com/et1kette/wripli-ha/commit/a2d34fa7134853d0e8c4c469538fbe2a205bc19c))
+* take current flow and capacity from the portal's live connection ([#8](https://github.com/et1kette/wripli-ha/issues/8)) ([5ed24ac](https://github.com/et1kette/wripli-ha/commit/5ed24ac4421528eb941688a5d9b67065e8462830))
+
 ## [0.2.0](https://github.com/et1kette/wripli-ha/compare/v0.1.0...v0.2.0) (2026-11-29)
 
 
