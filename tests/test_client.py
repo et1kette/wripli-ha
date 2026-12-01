@@ -217,7 +217,7 @@ async def test_hourly_table_for_another_day_leaves_only_the_water_used_unknown(
 
     assert config_entry.state is ConfigEntryState.LOADED
     assert hass.states.get(ENTITY_ID).state == STATE_UNKNOWN
-    assert hass.states.get("sensor.test_house_current_flow").state == "0.5"
+    assert hass.states.get("sensor.test_house_days_until_regeneration").state == "11"
 
 
 async def test_unreadable_hourly_table_is_logged_once_and_its_recovery_too(
