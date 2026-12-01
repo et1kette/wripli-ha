@@ -12,6 +12,7 @@ from custom_components.wripli.api import (
 from custom_components.wripli.const import DOMAIN, LOGGER
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util import dt as dt_util
 
 if TYPE_CHECKING:
     from custom_components.wripli.data import WripliConfigEntry
@@ -20,6 +21,9 @@ if TYPE_CHECKING:
 MIN_RETRY_AFTER = 10.0
 # The portal refreshes today's usage hourly; flow and capacity are the values that move faster.
 UPDATE_INTERVAL = timedelta(minutes=5)
+# The portal publishes each hour 15-20 minutes after it ends. Reading yesterday's table until then keeps its last hour,
+# which would otherwise never reach Home Assistant.
+USAGE_DAY_GRACE = timedelta(minutes=45)
 
 
 class WripliDataUpdateCoordinator(DataUpdateCoordinator[dict[str, WripliDevice]]):
@@ -51,8 +55,9 @@ class WripliDataUpdateCoordinator(DataUpdateCoordinator[dict[str, WripliDevice]]
                 asked for.
 
         """
+        usage_date = (dt_util.now() - USAGE_DAY_GRACE).date()
         try:
-            return await self.config_entry.runtime_data.client.async_get_devices()
+            return await self.config_entry.runtime_data.client.async_get_devices(usage_date)
         except WripliApiClientAuthenticationError as exception:
             raise ConfigEntryAuthFailed(
                 translation_domain=DOMAIN,

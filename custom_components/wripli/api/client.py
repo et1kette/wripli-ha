@@ -8,8 +8,10 @@ session is answered with a redirect to the login page, which is how an expired s
 
 import asyncio
 from dataclasses import replace
+from datetime import date
 from http import HTTPStatus
 import json
+import logging
 import math
 import socket
 from typing import Any
@@ -23,7 +25,9 @@ from .exceptions import (
     WripliApiClientError,
     WripliApiClientRateLimitError,
 )
-from .parser import WripliDevice, is_login_page, parse_dashboard, parse_devices, parse_login_token
+from .parser import WripliDevice, is_login_page, parse_dashboard, parse_devices, parse_hourly_usage, parse_login_token
+
+_LOGGER = logging.getLogger(__package__)
 
 BASE_URL = "https://wripli.com"
 LOGIN_PATH = "/Account/Login"
@@ -31,6 +35,7 @@ DASHBOARD_PATH = "/home/CUST"
 VACATION_STATUS_PATH = "/home/GetOnVacationStatusAsync"
 SET_VACATION_PATH = "/home/SetOnVacationStatusAsync"
 SSID_PATH = "/Editor/_ValveSSIDPartial"
+HOURLY_USAGE_PATH = "/Editor/_GeneralDataHourlyUsageTablePartial"
 MANUAL_REGEN_PATH = "/Editor/ManualRegen"
 SILENCE_ALARMS_PATH = "/Editor/SilenceAlarms"
 
@@ -118,9 +123,12 @@ class WripliApiClient:
         msg = f"The login answered with HTTP {status}"
         raise WripliApiClientCommunicationError(msg)
 
-    async def async_get_devices(self) -> dict[str, WripliDevice]:
+    async def async_get_devices(self, usage_date: date) -> dict[str, WripliDevice]:
         """
         Fetch every device of the account with its current values.
+
+        Args:
+            usage_date: The day whose hourly usage gives the water used.
 
         Returns:
             The devices, keyed by MAC address as the portal writes it.
@@ -131,23 +139,27 @@ class WripliApiClient:
         page = await self._request(hdrs.METH_GET, DASHBOARD_PATH, params=params)
         devices = parse_devices(page)
         result = {
-            mac: await self.async_get_device(mac, name, page if mac == self._first_mac else None)
+            mac: await self.async_get_device(mac, name, usage_date, page if mac == self._first_mac else None)
             for mac, name in devices.items()
         }
         self._first_mac = next(iter(devices), None)
         return result
 
-    async def async_get_device(self, mac: str, name: str, page: str | None = None) -> WripliDevice:
+    async def async_get_device(self, mac: str, name: str, usage_date: date, page: str | None = None) -> WripliDevice:
         """
-        Fetch one device's dashboard values, vacation mode and WiFi network.
+        Fetch one device's dashboard values, hourly usage, vacation mode and WiFi network.
+
+        The water used is the sum of the hourly usage table, not the dashboard's "used today" tile: for about fifteen
+        minutes after 8am the tile shows the total of an earlier day, which Home Assistant would count as real use.
 
         Args:
             mac: The device's MAC address as the portal writes it.
             name: The device's name.
+            usage_date: The day whose hourly usage gives the water used.
             page: The device's dashboard page when it was already fetched.
 
         Returns:
-            The device as the dashboard shows it.
+            The device as the dashboard shows it, with the water used taken from the hourly table.
 
         Raises:
             WripliApiClientCommunicationError: If the vacation status is not the JSON the portal normally sends.
@@ -157,15 +169,37 @@ class WripliApiClient:
         if page is None:
             page = await self._request(hdrs.METH_GET, DASHBOARD_PATH, params=params)
         device = parse_dashboard(page, mac, name)
-        vacation, ssid = await asyncio.gather(
+        vacation, ssid, hourly_page = await asyncio.gather(
             self._request_json(hdrs.METH_GET, VACATION_STATUS_PATH, params=params),
             self._request(hdrs.METH_GET, SSID_PATH, params=params),
+            self._request(
+                hdrs.METH_GET,
+                HOURLY_USAGE_PATH,
+                params={**params, "date": f"{usage_date.month}/{usage_date.day}/{usage_date.year}"},
+            ),
         )
         ssid = ssid.strip()
         if not isinstance(vacation.get("onVacation"), bool):
             msg = "The vacation status has no onVacation flag"
             raise WripliApiClientCommunicationError(msg)
-        return replace(device, on_vacation=vacation["onVacation"], ssid=ssid or None)
+
+        hourly_usage = parse_hourly_usage(hourly_page, usage_date)
+        water_used = sum(hourly_usage)
+        if device.water_used_today != water_used:
+            _LOGGER.debug(
+                "The dashboard tile shows %s gallons used today, the hourly table for %s adds up to %s; using the table",
+                device.water_used_today,
+                usage_date.isoformat(),
+                water_used,
+            )
+        return replace(
+            device,
+            on_vacation=vacation["onVacation"],
+            ssid=ssid or None,
+            water_used_today=water_used,
+            usage_date=usage_date,
+            hourly_usage=hourly_usage,
+        )
 
     async def async_set_vacation(self, mac: str, *, on_vacation: bool) -> None:
         """

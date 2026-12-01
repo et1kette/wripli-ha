@@ -1,19 +1,28 @@
-"""Tests for signing in to the portal and recovering from an expired session."""
+"""Tests for signing in to the portal, recovering from an expired session, and reading the water used."""
 
 from collections.abc import Callable
+from datetime import date, datetime
 from http import HTTPStatus
+import logging
 from typing import Any
 
+from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, load_fixture
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker, AiohttpClientMockResponse
 from yarl import URL
 
-from custom_components.wripli.api.client import BASE_URL, DASHBOARD_PATH, LOGIN_PATH
+from custom_components.wripli.api import WripliApiClientParseError
+from custom_components.wripli.api.client import BASE_URL, DASHBOARD_PATH, HOURLY_USAGE_PATH, LOGIN_PATH
+from custom_components.wripli.api.parser import HOURS_PER_DAY, parse_hourly_usage
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
 from homeassistant.core import HomeAssistant
+from homeassistant.util import dt as dt_util
 
 LOGIN_REDIRECT = {"Location": f"{LOGIN_PATH}?ReturnUrl=%2Fhome%2FCUST"}
+ENTITY_ID = "sensor.test_house_water_used_today"
+DAY = date(2026, 12, 1)
+HOURLY_URL = f"{BASE_URL}{HOURLY_USAGE_PATH}"
 
 
 async def _setup(hass: HomeAssistant, config_entry: MockConfigEntry) -> None:
@@ -108,3 +117,95 @@ async def test_later_update_loads_the_dashboard_once(
     await init_integration.runtime_data.coordinator.async_refresh()
 
     assert len(portal_calls("GET", DASHBOARD_PATH)) == 1
+
+
+def test_hourly_usage_reads_every_hour_midnight_first(hourly_usage_page: Callable[..., str]) -> None:
+    """The table gives one value per hour, in order, and hours not reported yet read 0."""
+    hours = parse_hourly_usage(hourly_usage_page(DAY), DAY)
+
+    assert len(hours) == HOURS_PER_DAY
+    assert hours[:9] == (2, 0, 0, 0, 0, 3, 5, 14, 12)
+    assert hours[12:] == (0,) * 12
+    assert sum(hours) == 44
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        pytest.param(lambda page: page(date(2026, 11, 27)), id="another_day"),
+        pytest.param(lambda page: page(DAY).replace("<td>14</td>", ""), id="hour_missing"),
+        pytest.param(lambda page: page(DAY).replace("<td>14</td>", "<td>-</td>"), id="not_a_number"),
+        pytest.param(lambda _: "", id="empty"),
+    ],
+)
+def test_hourly_usage_rejects_a_table_it_cannot_trust(
+    hourly_usage_page: Callable[..., str], build: Callable[[Callable[..., str]], str]
+) -> None:
+    """A table for another day, or one without a number for every hour, is never read as the day's usage."""
+    with pytest.raises(WripliApiClientParseError):
+        parse_hourly_usage(build(hourly_usage_page), DAY)
+
+
+async def test_water_used_comes_from_the_hourly_table(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    mock_portal: Callable[..., None],
+    config_entry: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
+    hourly_usage_answer: Callable[..., Any],
+) -> None:
+    """
+    The dashboard tile's wrong value after 8am never reaches the sensor.
+
+    For about fifteen minutes after 8am the portal's tile shows the total of an earlier day — 313 gallons when the
+    morning's use was 29 — and Home Assistant counted it as real use.
+    """
+    morning = [2, 0, 0, 0, 0, 3, 5, 14, 5, *[0] * 15]
+    aioclient_mock.get(HOURLY_URL, side_effect=hourly_usage_answer(morning))
+    mock_portal(dashboard=load_fixture("dashboard.html").replace(">44<", ">313<"))
+    caplog.set_level(logging.DEBUG, logger="custom_components.wripli.api")
+    await _setup(hass, config_entry)
+
+    assert hass.states.get(ENTITY_ID).state == "29.0"
+    assert "tile shows 313.0 gallons" in caplog.text
+    assert "adds up to 29" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("local_time", "asked_for"),
+    [
+        pytest.param(datetime(2026, 12, 1, 23, 59), "12/1/2026", id="late_evening"),
+        pytest.param(datetime(2026, 12, 2, 0, 44), "12/1/2026", id="before_last_hour_is_published"),
+        pytest.param(datetime(2026, 12, 2, 0, 45), "12/2/2026", id="after_last_hour_is_published"),
+        pytest.param(datetime(2026, 12, 2, 13, 0), "12/2/2026", id="afternoon"),
+    ],
+)
+async def test_yesterday_is_read_until_its_last_hour_is_published(
+    hass: HomeAssistant,
+    mock_api: AiohttpClientMocker,
+    config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+    local_time: datetime,
+    asked_for: str,
+) -> None:
+    """Until 00:45 the water used is yesterday's, so its 11pm hour, published after midnight, is not lost."""
+    freezer.move_to(local_time.replace(tzinfo=dt_util.get_default_time_zone()))
+    await _setup(hass, config_entry)
+
+    asked = [url.query["date"] for _, url, _, _ in mock_api.mock_calls if url.path == HOURLY_USAGE_PATH]
+    assert asked == [asked_for]
+
+
+async def test_hourly_table_for_another_day_retries_setup(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    mock_portal: Callable[..., None],
+    config_entry: MockConfigEntry,
+    hourly_usage_page: Callable[..., str],
+) -> None:
+    """When the portal answers with another day's table, the update fails instead of showing that day's use."""
+    aioclient_mock.get(HOURLY_URL, text=hourly_usage_page(date(2020, 1, 1)))
+    mock_portal()
+    await _setup(hass, config_entry)
+
+    assert config_entry.state is ConfigEntryState.SETUP_RETRY

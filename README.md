@@ -113,8 +113,8 @@ five minutes; the portal itself updates today's water usage once an hour.
 ### Sensors
 
 - **Current flow**: the flow through the system right now, in gallons per minute
-- **Water used today**: gallons used today; the portal updates it hourly. Use it in the energy dashboard's
-  water section
+- **Water used today**: gallons used today, added up from the portal's hourly usage table. Each hour arrives once the
+  portal publishes it, about 15–20 minutes after the hour ends. Use it in the energy dashboard's water section
 - **Peak flow, last 7 days**: the highest flow of the past week, in gallons per minute
 - **Capacity remaining**: gallons the system can still treat before it needs to regenerate
 - **Days until regeneration**: the countdown the portal shows
