@@ -66,6 +66,9 @@ async def async_setup_entry(
     )
 
     await coordinator.async_config_entry_first_refresh()
+    # After the first refresh, which finds the devices the connection checks in; before the platforms, so the
+    # entities start with live flow and capacity.
+    await coordinator.async_start_live_connection()
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 

@@ -7,6 +7,7 @@ session is answered with a redirect to the login page, which is how an expired s
 """
 
 import asyncio
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import date
 from http import HTTPStatus
@@ -26,6 +27,7 @@ from .exceptions import (
     WripliApiClientParseError,
     WripliApiClientRateLimitError,
 )
+from .live import AuthFailedCallback, ReportCallback, WripliLiveConnection
 from .parser import WripliDevice, is_login_page, parse_dashboard, parse_devices, parse_hourly_usage, parse_login_token
 
 _LOGGER = logging.getLogger(__package__)
@@ -89,6 +91,9 @@ class WripliApiClient:
         self._first_mac: str | None = None
         self._login_lock = asyncio.Lock()
         self._unreadable_hourly_usage: set[str] = set()
+        self._live = WripliLiveConnection(
+            session, BASE_URL, request=self._request, request_json=self._request_json, send=self._send
+        )
 
     async def async_login(self) -> None:
         """
@@ -146,6 +151,12 @@ class WripliApiClient:
         }
         self._first_mac = next(iter(devices), None)
         return result
+
+    async def async_listen_live(
+        self, macs: Callable[[], list[str]], on_report: ReportCallback, on_auth_failed: AuthFailedCallback
+    ) -> None:
+        """Keep the portal's live connection open and hand every device report to `on_report`, until cancelled."""
+        await self._live.async_listen(macs, on_report, on_auth_failed)
 
     async def async_get_device(self, mac: str, name: str, usage_date: date, page: str | None = None) -> WripliDevice:
         """

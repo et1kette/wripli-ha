@@ -6,6 +6,7 @@ import functools
 import logging
 import re
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 from pytest_homeassistant.common import MockConfigEntry, load_fixture
@@ -23,6 +24,7 @@ from custom_components.wripli.api.client import (
     SSID_PATH,
     VACATION_STATUS_PATH,
 )
+from custom_components.wripli.api.live import ABORT_PATH, CONNECT_PATH, NEGOTIATE_PATH, SEND_PATH, START_PATH
 from custom_components.wripli.const import DOMAIN
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
 from homeassistant.core import HomeAssistant
@@ -31,6 +33,10 @@ from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
 EMAIL = "owner@example.com"
 # The day the hourly usage fixture was written for; the mock rewrites it to the day each request asks for.
 FIXTURE_DAY = "20261201"
+# A device's report over the live connection, shaped like the portal's: MAC, flow in gpm, capacity in gallons, WiFi dBm.
+LIVE_REPORT_MESSAGE = (
+    '{"C":"d-1,0|A,0|B,1|C,1","M":[{"H":"valveupdate","M":"updateValveInfo","A":["AABBCCDDEEFF",0.3,226,-57]}]}'
+)
 
 
 def _hourly_usage_page(day: date, hours: Sequence[float] | None = None) -> str:
@@ -90,12 +96,43 @@ def hourly_usage_answer() -> Callable[..., Callable[..., Coroutine[Any, Any, Aio
     return _hourly_usage_answer
 
 
+def _live_stream(*messages: str) -> str:
+    """
+    Return the live connection's event stream: the portal's opening line, then each message as one event.
+
+    Returns:
+        The stream's text.
+
+    """
+    return "".join(f"data: {message}\n\n" for message in ("initialized", *messages))
+
+
+@pytest.fixture
+def live_stream() -> Callable[..., str]:
+    """
+    Return a function building the live connection's event stream: `(*messages)`.
+
+    Returns:
+        The function.
+
+    """
+    return _live_stream
+
+
 def _answer_portal(aioclient_mock: AiohttpClientMocker, *, dashboard: str | None = None) -> None:
     """Answer every portal request the way a working account is answered."""
     aioclient_mock.get(f"{BASE_URL}{LOGIN_PATH}", text=load_fixture("login.html"))
     aioclient_mock.post(f"{BASE_URL}{LOGIN_PATH}", status=302, headers={"Location": "/"})
     aioclient_mock.get(f"{BASE_URL}{DASHBOARD_PATH}", text=dashboard or load_fixture("dashboard.html"))
     aioclient_mock.get(f"{BASE_URL}{HOURLY_USAGE_PATH}", side_effect=_hourly_usage_answer())
+    aioclient_mock.get(
+        f"{BASE_URL}{NEGOTIATE_PATH}",
+        json={"Url": "/signalr", "ConnectionToken": "test-connection-token", "ProtocolVersion": "1.5"},
+    )
+    aioclient_mock.get(f"{BASE_URL}{CONNECT_PATH}", text=_live_stream("{}", LIVE_REPORT_MESSAGE))
+    aioclient_mock.get(f"{BASE_URL}{START_PATH}", json={"Response": "started"})
+    aioclient_mock.post(f"{BASE_URL}{SEND_PATH}", json={"I": "0"})
+    aioclient_mock.post(f"{BASE_URL}{ABORT_PATH}", text="")
     aioclient_mock.get(f"{BASE_URL}{VACATION_STATUS_PATH}", json={"onVacation": False})
     aioclient_mock.get(f"{BASE_URL}{SSID_PATH}", text="ExampleNet")
     aioclient_mock.post(f"{BASE_URL}{SET_VACATION_PATH}", json={"success": True})
@@ -137,6 +174,26 @@ def portal_calls(aioclient_mock: AiohttpClientMocker) -> Callable[[str, str], li
 def us_customary_units(hass: HomeAssistant) -> None:
     """Show the portal's US units unconverted, so a test reads the values the dashboard shows."""
     hass.config.units = US_CUSTOMARY_SYSTEM
+
+
+@pytest.fixture
+def live_connection() -> None:
+    """Let the live connection run in this test; without this fixture it is not started."""
+
+
+@pytest.fixture(autouse=True)
+def live_connection_off(request: pytest.FixtureRequest) -> Generator[None]:
+    """
+    Keep the live connection from starting unless the test asks for `live_connection`.
+
+    The connection runs until the entry unloads, so `async_block_till_done(wait_background_tasks=True)` would wait for
+    it forever.
+    """
+    if "live_connection" in request.fixturenames:
+        yield
+        return
+    with patch("custom_components.wripli.coordinator.base.WripliDataUpdateCoordinator.async_start_live_connection"):
+        yield
 
 
 @pytest.fixture(autouse=True)

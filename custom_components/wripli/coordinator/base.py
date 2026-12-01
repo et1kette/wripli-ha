@@ -1,6 +1,9 @@
 """Data update coordinator for wripli."""
 
-from datetime import timedelta
+import asyncio
+import contextlib
+from dataclasses import dataclass, replace
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
 from custom_components.wripli.api import (
@@ -8,9 +11,12 @@ from custom_components.wripli.api import (
     WripliApiClientError,
     WripliApiClientRateLimitError,
     WripliDevice,
+    WripliLiveValues,
 )
 from custom_components.wripli.const import DOMAIN, LOGGER
+from homeassistant.core import CALLBACK_TYPE, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
@@ -24,6 +30,21 @@ UPDATE_INTERVAL = timedelta(minutes=5)
 # The portal publishes each hour 15-20 minutes after it ends. Reading yesterday's table until then keeps its last hour,
 # which would otherwise never reach Home Assistant.
 USAGE_DAY_GRACE = timedelta(minutes=45)
+# Devices report every few seconds while the live connection is open; an older report is no longer current flow.
+LIVE_REPORT_MAX_AGE = timedelta(seconds=60)
+# A single report of 0 capacity between normal values is a glitch; this many in a row is a real 0.
+ZERO_CAPACITY_REPORTS = 3
+# The first report usually arrives two or three seconds after the connection opens.
+FIRST_LIVE_REPORT_TIMEOUT = 10
+
+
+@dataclass(frozen=True, slots=True)
+class _LiveReading:
+    """A device's latest live report as Home Assistant believes it, and when it arrived."""
+
+    current_flow: float
+    capacity_remaining: float | None
+    received: datetime
 
 
 class WripliDataUpdateCoordinator(DataUpdateCoordinator[dict[str, WripliDevice]]):
@@ -41,10 +62,130 @@ class WripliDataUpdateCoordinator(DataUpdateCoordinator[dict[str, WripliDevice]]
             update_interval=UPDATE_INTERVAL,
             always_update=False,
         )
+        # Latest reading over the live connection, keyed by MAC address in upper case.
+        self._live_readings: dict[str, _LiveReading] = {}
+        # Reports in a row that gave a capacity of 0, by MAC address in upper case.
+        self._zero_capacity_reports: dict[str, int] = {}
+        self._first_live_report = asyncio.Event()
+        self._cancel_live_expiry: CALLBACK_TYPE | None = None
+
+    async def async_start_live_connection(self) -> None:
+        """
+        Keep the portal's live connection open while the entry is loaded, and wait briefly for the first report.
+
+        Waiting up to FIRST_LIVE_REPORT_TIMEOUT lets the entities start with live flow and capacity; without it, both
+        would start unknown and show their first value seconds later on every restart.
+        """
+        self.config_entry.async_create_background_task(
+            self.hass,
+            self.config_entry.runtime_data.client.async_listen_live(
+                lambda: list(self.data or {}), self._async_live_report, self._async_live_auth_failed
+            ),
+            name=f"{DOMAIN} live connection {self.config_entry.entry_id}",
+        )
+        self.config_entry.async_on_unload(self._async_cancel_live_expiry)
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(FIRST_LIVE_REPORT_TIMEOUT):
+                await self._first_live_report.wait()
+
+    @callback
+    def _async_live_report(self, reports: dict[str, WripliLiveValues]) -> None:
+        """
+        Show what the devices just reported.
+
+        Entities are told directly: async_set_updated_data would restart the update interval on every report, and the
+        devices report every few seconds, so the regular update would never run.
+        """
+        now = dt_util.utcnow()
+        for mac, values in reports.items():
+            previous = self._live_readings.get(mac)
+            if previous is not None and previous.received < now - LIVE_REPORT_MAX_AGE:
+                previous = None
+            capacity = self._believed_capacity(mac, values.capacity_remaining, previous)
+            self._live_readings[mac] = _LiveReading(values.current_flow, capacity, now)
+        self._async_cancel_live_expiry()
+        self._cancel_live_expiry = async_call_later(self.hass, LIVE_REPORT_MAX_AGE, self._async_live_expired)
+        if self.data:
+            self._first_live_report.set()
+            self._async_show_live_values(now)
+
+    @callback
+    def _async_live_auth_failed(self) -> None:
+        """
+        Ask for the password again; its success reloads the entry, which opens a new live connection.
+
+        The live connection stopped rather than post a rejected password again, and the regular update may not hit the
+        same rejection, so reauthentication has to start here or the live values would stay unknown until a reload.
+        """
+        self.config_entry.async_start_reauth(self.hass)
+
+    @callback
+    def _async_live_expired(self, now: datetime) -> None:
+        """Clear flow and capacity once no device reported for LIVE_REPORT_MAX_AGE, rather than at the next update."""
+        self._cancel_live_expiry = None
+        if self.data:
+            self._async_show_live_values(now)
+
+    @callback
+    def _async_cancel_live_expiry(self) -> None:
+        if self._cancel_live_expiry is not None:
+            self._cancel_live_expiry()
+            self._cancel_live_expiry = None
+
+    @callback
+    def _async_show_live_values(self, now: datetime) -> None:
+        if self.data and (updated := self._with_live_values(self.data, now)) is not self.data:
+            self.data = updated
+            self.async_update_listeners()
+
+    def _believed_capacity(self, mac: str, capacity: float, previous: _LiveReading | None) -> float | None:
+        """
+        Hold a reported capacity of 0 back until ZERO_CAPACITY_REPORTS reports in a row say so.
+
+        Devices now and then report 0 for a single report between normal values. A real 0 — a regeneration is due —
+        lasts, so it shows a few reports later; until then the device's last believed capacity stays.
+
+        Returns:
+            The capacity Home Assistant should show; None when a 0 is not believed yet and no recent reading came
+            before it.
+
+        """
+        if capacity != 0 or previous is None:
+            self._zero_capacity_reports.pop(mac, None)
+        if capacity != 0:
+            return capacity
+        zeros = self._zero_capacity_reports[mac] = self._zero_capacity_reports.get(mac, 0) + 1
+        if zeros >= ZERO_CAPACITY_REPORTS:
+            return capacity
+        return previous.capacity_remaining if previous else None
+
+    def _with_live_values(self, devices: dict[str, WripliDevice], now: datetime) -> dict[str, WripliDevice]:
+        """
+        Take current flow and capacity from each device's latest reading, or leave them unknown without a recent one.
+
+        The dashboard page's own values are never used: they come from a report that can be hours old, 702 gallons of
+        capacity where the device reported 224, and every restart would record them as a spike.
+
+        Returns:
+            `devices` itself when nothing changed, otherwise a copy with the changed devices replaced.
+
+        """
+        oldest = now - LIVE_REPORT_MAX_AGE
+        result = devices
+        for mac, device in devices.items():
+            reading = self._live_readings.get(mac.upper())
+            fresh = reading is not None and reading.received >= oldest
+            flow = reading.current_flow if reading and fresh else None
+            capacity = reading.capacity_remaining if reading and fresh else None
+            if (device.current_flow, device.capacity_remaining) != (flow, capacity):
+                if result is devices:
+                    result = dict(devices)
+                result[mac] = replace(device, current_flow=flow, capacity_remaining=capacity)
+        return result
 
     async def _async_update_data(self) -> dict[str, WripliDevice]:
         """
-        Fetch the current state of every device.
+        Fetch the current state of every device, with the latest live report for current flow and capacity.
 
         Returns:
             The devices, keyed by MAC address.
@@ -57,7 +198,7 @@ class WripliDataUpdateCoordinator(DataUpdateCoordinator[dict[str, WripliDevice]]
         """
         usage_date = (dt_util.now() - USAGE_DAY_GRACE).date()
         try:
-            return await self.config_entry.runtime_data.client.async_get_devices(usage_date)
+            devices = await self.config_entry.runtime_data.client.async_get_devices(usage_date)
         except WripliApiClientAuthenticationError as exception:
             raise ConfigEntryAuthFailed(
                 translation_domain=DOMAIN,
@@ -74,6 +215,7 @@ class WripliDataUpdateCoordinator(DataUpdateCoordinator[dict[str, WripliDevice]]
                 translation_domain=DOMAIN,
                 translation_key="update_failed",
             ) from exception
+        return self._with_live_values(devices, dt_util.utcnow())
 
     def _bounded_retry_after(self, seconds: float) -> float:
         """

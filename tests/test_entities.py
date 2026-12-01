@@ -19,6 +19,7 @@ from homeassistant.const import (
     STATE_OFF,
     STATE_ON,
     STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -32,10 +33,10 @@ MAC = "AABBCCDDEEFF"
 @pytest.mark.parametrize(
     ("entity_id", "state"),
     [
-        (f"sensor.{DEVICE}_current_flow", "0.5"),
+        (f"sensor.{DEVICE}_current_flow", STATE_UNKNOWN),
         (f"sensor.{DEVICE}_water_used_today", "44.0"),
         (f"sensor.{DEVICE}_peak_flow_last_7_days", "7.0"),
-        (f"sensor.{DEVICE}_capacity_remaining", "1702.0"),
+        (f"sensor.{DEVICE}_capacity_remaining", STATE_UNKNOWN),
         (f"sensor.{DEVICE}_days_until_regeneration", "11"),
         (f"sensor.{DEVICE}_errors", "0"),
         (f"binary_sensor.{DEVICE}_problem", STATE_OFF),
@@ -43,7 +44,7 @@ MAC = "AABBCCDDEEFF"
     ],
 )
 async def test_entities_show_the_dashboard_values(hass: HomeAssistant, entity_id: str, state: str) -> None:
-    """Every entity takes its state from the device's dashboard page."""
+    """Every entity takes its state from the portal; flow and capacity stay unknown until the device reports live."""
     assert hass.states.get(entity_id).state == state
 
 

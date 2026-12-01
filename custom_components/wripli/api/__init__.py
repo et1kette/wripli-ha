@@ -19,7 +19,7 @@ from .exceptions import (
     WripliApiClientParseError,
     WripliApiClientRateLimitError,
 )
-from .parser import WripliDevice
+from .parser import WripliDevice, WripliLiveValues
 
 __all__ = [
     "WripliApiClient",
@@ -29,4 +29,5 @@ __all__ = [
     "WripliApiClientParseError",
     "WripliApiClientRateLimitError",
     "WripliDevice",
+    "WripliLiveValues",
 ]

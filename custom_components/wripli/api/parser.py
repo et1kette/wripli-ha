@@ -25,13 +25,13 @@ _HOURLY_DAY = re.compile(r'id="HourlyGeneralData(\d{8})"')
 _HOURLY_GALLONS_ROW = re.compile(r"<th>\s*GALS\s*</th>(.*?)</tr>", re.DOTALL)
 _CELL = re.compile(r"<td[^>]*>(.*?)</td>", re.DOTALL)
 HOURS_PER_DAY = 24
+# The call a device answers a CheckIn with over the live connection.
+LIVE_REPORT = "updateValveInfo"
 
 # Element id of each dashboard tile, by the field it fills.
 _STAT_IDS = {
-    "current_flow": "currentFlowRate",
     "tile_water_used_today": "todaysWaterUsage",
     "peak_flow_7d": "pastWeekPeakFlowRate",
-    "capacity_remaining": "capacityRemaining",
 }
 
 
@@ -44,11 +44,12 @@ class WripliDevice:
     model: str | None
     error_count: int | None
     days_to_regeneration: int | None
-    current_flow: float | None
     peak_flow_7d: float | None
-    capacity_remaining: float | None
     # Only compared with the hourly table: for about fifteen minutes after 8am the tile shows an earlier day's total.
     tile_water_used_today: float | None
+    # From the live connection only; the dashboard's tiles for both are hours old.
+    current_flow: float | None = None
+    capacity_remaining: float | None = None
     on_vacation: bool | None = None
     ssid: str | None = None
     usage_date: date | None = None
@@ -118,11 +119,51 @@ def parse_dashboard(page: str, mac: str, name: str) -> WripliDevice:
         model=html.unescape(model.group(1)).strip() if model else None,
         error_count=_integer(_ERRORS.search(page)),
         days_to_regeneration=_integer(_DAYS_TO_REGEN.search(page)),
-        current_flow=stats["current_flow"],
         peak_flow_7d=stats["peak_flow_7d"],
-        capacity_remaining=stats["capacity_remaining"],
         tile_water_used_today=stats["tile_water_used_today"],
     )
+
+
+@dataclass(frozen=True, kw_only=True)
+class WripliLiveValues:
+    """The values a device reports when it checks in over the portal's live connection."""
+
+    current_flow: float
+    capacity_remaining: float
+
+
+def parse_live_values(message: str) -> dict[str, WripliLiveValues]:
+    """
+    Read the devices' reports out of one message of the live connection, keyed by MAC address in upper case.
+
+    The connection also sends keep-alive messages and acknowledgements; those, and a report that does not have the expected
+    shape, yield nothing.
+
+    """
+    try:
+        payload = json.loads(message)
+    except ValueError:
+        return {}
+    calls = payload.get("M") if isinstance(payload, dict) else None
+    if not isinstance(calls, list):
+        return {}
+
+    reports: dict[str, WripliLiveValues] = {}
+    for call in calls:
+        if not isinstance(call, dict) or str(call.get("M", "")).lower() != LIVE_REPORT.lower():
+            continue
+        arguments = call.get("A")
+        # updateValveInfo(mac, current flow in gpm, capacity remaining in gallons, WiFi signal in dBm)
+        if not isinstance(arguments, list) or len(arguments) < 3:
+            continue
+        mac, flow, capacity = arguments[:3]
+        if isinstance(mac, str) and _is_number(flow) and _is_number(capacity):
+            reports[mac.upper()] = WripliLiveValues(current_flow=float(flow), capacity_remaining=float(capacity))
+    return reports
+
+
+def _is_number(value: object) -> bool:
+    return isinstance(value, int | float) and not isinstance(value, bool)
 
 
 def parse_hourly_usage(page: str, day: date) -> tuple[float, ...]:

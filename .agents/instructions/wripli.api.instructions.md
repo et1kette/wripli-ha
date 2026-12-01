@@ -28,7 +28,14 @@ decision below — read it before changing how the client signs in or which page
 - **Water used comes from the hourly usage table, never the dashboard's "used today" tile.** For about fifteen minutes
   after 8am the tile shows the total of an earlier day, and a `total_increasing` sensor counts that jump and the fall
   back as real use. The table carries its date in its element id; a table for another day is a parse error.
+- **Current flow and capacity come from the live connection, not the dashboard's tiles.** The page renders both from
+  the device's last report, hours old at times. `api/live.py` keeps the portal's SignalR 2 hub open, sends `CheckIn`
+  once per connection, and the device then pushes `updateValveInfo` every few seconds. Without a recent report both
+  are unknown — never the tiles' values, which were 702 gallons where the device reported 224.
+- **Pushed values reach the entities through `async_update_listeners()`, never `async_set_updated_data()`.** The latter
+  restarts the update interval on every call, and with a report every few seconds the regular update would never run.
 - **Test pages are written by hand.** A saved portal page holds the owner's name, address, phone number, email and
   MAC address; copy its structure into `tests/fixtures/` with made-up values, never the file itself.
 
 Source: docs/development/decisions/20261129-own-portal-client.md
+Source: docs/development/decisions/20261201-live-connection-push.md
