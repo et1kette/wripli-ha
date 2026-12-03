@@ -20,6 +20,8 @@ from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
+from .water_usage import WripliWaterUsageCheck, water_usage_store
+
 if TYPE_CHECKING:
     from custom_components.wripli.data import WripliConfigEntry
     from homeassistant.core import HomeAssistant
@@ -68,6 +70,12 @@ class WripliDataUpdateCoordinator(DataUpdateCoordinator[dict[str, WripliDevice]]
         self._zero_capacity_reports: dict[str, int] = {}
         self._first_live_report = asyncio.Event()
         self._cancel_live_expiry: CALLBACK_TYPE | None = None
+        self._water_usage = WripliWaterUsageCheck(water_usage_store(hass, config_entry.entry_id), LIVE_REPORT_MAX_AGE)
+
+    async def _async_setup(self) -> None:
+        """Read the water usage meters saved before the last restart, and save them again on unload."""
+        await self._water_usage.async_load()
+        self.config_entry.async_on_unload(self._water_usage.async_save)
 
     async def async_start_live_connection(self) -> None:
         """
@@ -103,6 +111,8 @@ class WripliDataUpdateCoordinator(DataUpdateCoordinator[dict[str, WripliDevice]]
                 previous = None
             capacity = self._believed_capacity(mac, values.capacity_remaining, previous)
             self._live_readings[mac] = _LiveReading(values.current_flow, capacity, now)
+            if capacity is not None:
+                self._water_usage.capacity_reported(mac, capacity, now)
         self._async_cancel_live_expiry()
         self._cancel_live_expiry = async_call_later(self.hass, LIVE_REPORT_MAX_AGE, self._async_live_expired)
         if self.data:
@@ -187,6 +197,9 @@ class WripliDataUpdateCoordinator(DataUpdateCoordinator[dict[str, WripliDevice]]
         """
         Fetch the current state of every device, with the latest live report for current flow and capacity.
 
+        Water used today is the hourly usage table's sum only as far as the device's own capacity reports back it up;
+        see `WripliWaterUsageCheck`.
+
         Returns:
             The devices, keyed by MAC address.
 
@@ -215,7 +228,15 @@ class WripliDataUpdateCoordinator(DataUpdateCoordinator[dict[str, WripliDevice]]
                 translation_domain=DOMAIN,
                 translation_key="update_failed",
             ) from exception
-        return self._with_live_values(devices, dt_util.utcnow())
+        devices = self._with_live_values(devices, dt_util.utcnow())
+        for mac, device in devices.items():
+            believed = self._water_usage.believed(
+                mac.upper(), device.usage_date, device.water_used_today, live=device.capacity_remaining is not None
+            )
+            if believed != device.water_used_today:
+                devices[mac] = replace(device, water_used_today=believed)
+        self._water_usage.async_schedule_save()
+        return devices
 
     def _bounded_retry_after(self, seconds: float) -> float:
         """

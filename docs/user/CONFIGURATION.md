@@ -87,6 +87,12 @@ starts again from zero. Because each hour arrives late, water used between 11pm 
 bar on the energy dashboard. "Today" follows the time zone set in Home Assistant, so it should be the time zone the
 water treatment system is in.
 
+The table now and then claims water nobody used, or briefly falls back, and the energy dashboard would count both as
+real use. The integration therefore checks the table against **Capacity remaining**, which falls by exactly the water
+used: a total above what capacity has metered since midnight, or below the value already shown, keeps the value
+already shown until the two agree again. Hours can reach the table several hours late in the morning; the sensor
+catches up as soon as they do.
+
 ## Diagnostic Data
 
 1. Go to **Settings** → **Devices & Services**
