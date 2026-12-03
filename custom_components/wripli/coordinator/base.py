@@ -66,8 +66,10 @@ class WripliDataUpdateCoordinator(DataUpdateCoordinator[dict[str, WripliDevice]]
         )
         # Latest reading over the live connection, keyed by MAC address in upper case.
         self._live_readings: dict[str, _LiveReading] = {}
-        # Reports in a row that gave a capacity of 0, by MAC address in upper case.
-        self._zero_capacity_reports: dict[str, int] = {}
+        # When the current run of capacity-0 reports began and how many it holds, by MAC address in upper case.
+        self._zero_runs: dict[str, tuple[datetime, int]] = {}
+        # When the last update that reached the devices started.
+        self._reached_at: datetime | None = None
         self._first_live_report = asyncio.Event()
         self._cancel_live_expiry: CALLBACK_TYPE | None = None
         self._water_usage = WripliWaterUsageCheck(water_usage_store(hass, config_entry.entry_id), LIVE_REPORT_MAX_AGE)
@@ -109,7 +111,7 @@ class WripliDataUpdateCoordinator(DataUpdateCoordinator[dict[str, WripliDevice]]
             previous = self._live_readings.get(mac)
             if previous is not None and previous.received < now - LIVE_REPORT_MAX_AGE:
                 previous = None
-            capacity = self._believed_capacity(mac, values.capacity_remaining, previous)
+            capacity = self._believed_capacity(mac, values.capacity_remaining, previous, now)
             self._live_readings[mac] = _LiveReading(values.current_flow, capacity, now)
             if capacity is not None:
                 self._water_usage.capacity_reported(mac, capacity, now)
@@ -148,14 +150,17 @@ class WripliDataUpdateCoordinator(DataUpdateCoordinator[dict[str, WripliDevice]]
             self.data = updated
             self.async_update_listeners()
 
-    def _believed_capacity(self, mac: str, capacity: float, previous: _LiveReading | None) -> float | None:
+    def _believed_capacity(
+        self, mac: str, capacity: float, previous: _LiveReading | None, now: datetime
+    ) -> float | None:
         """
         Hold a reported capacity of 0 back until ZERO_CAPACITY_REPORTS reports in a row say so, with the device in reach.
 
-        Devices now and then report 0 for a single report between normal values. A real 0 — a regeneration is due —
-        lasts, so it shows a few reports later; until then the device's last believed capacity stays. While the last
-        update failed, the device is out of reach and the portal relays a placeholder 0 every few seconds, so those
-        reports never count.
+        Devices now and then report 0 for a single report between normal values, and while the portal cannot reach a
+        device it relays a placeholder 0 every few seconds. A real 0 — a regeneration is due — lasts, and the device
+        still answers the portal. So no 0 counts while the last update failed, the first 0 of a run asks for an update,
+        and the run is believed only once an update that started after it reached the devices; a failed update ends
+        the run. Until then the device's last believed capacity stays.
 
         Returns:
             The capacity Home Assistant should show; None when a 0 is not believed yet and no recent reading came
@@ -163,14 +168,26 @@ class WripliDataUpdateCoordinator(DataUpdateCoordinator[dict[str, WripliDevice]]
 
         """
         if capacity != 0 or previous is None or not self.last_update_success:
-            self._zero_capacity_reports.pop(mac, None)
+            self._zero_runs.pop(mac, None)
         if capacity != 0:
             return capacity
-        if self.last_update_success:
-            zeros = self._zero_capacity_reports[mac] = self._zero_capacity_reports.get(mac, 0) + 1
-            if zeros >= ZERO_CAPACITY_REPORTS:
-                return capacity
+        if not self.last_update_success:
+            return previous.capacity_remaining if previous else None
+        since, zeros = self._zero_runs.get(mac, (now, 0))
+        if zeros == 0:
+            self.config_entry.async_create_background_task(
+                self.hass, self.async_request_refresh(), name=f"{DOMAIN} check a capacity of 0 {mac}"
+            )
+        self._zero_runs[mac] = (since, zeros + 1)
+        if self._zero_run_believed(mac):
+            return capacity
         return previous.capacity_remaining if previous else None
+
+    def _zero_run_believed(self, mac: str) -> bool:
+        if (run := self._zero_runs.get(mac)) is None:
+            return False
+        since, zeros = run
+        return zeros >= ZERO_CAPACITY_REPORTS and self._reached_at is not None and self._reached_at >= since
 
     def _with_live_values(self, devices: dict[str, WripliDevice], now: datetime) -> dict[str, WripliDevice]:
         """
@@ -212,9 +229,14 @@ class WripliDataUpdateCoordinator(DataUpdateCoordinator[dict[str, WripliDevice]]
                 asked for.
 
         """
+        started = dt_util.utcnow()
         usage_date = (dt_util.now() - USAGE_DAY_GRACE).date()
         try:
-            devices = await self.config_entry.runtime_data.client.async_get_devices(usage_date)
+            try:
+                devices = await self.config_entry.runtime_data.client.async_get_devices(usage_date)
+            except WripliApiClientError:
+                self._zero_runs.clear()
+                raise
         except WripliApiClientAuthenticationError as exception:
             raise ConfigEntryAuthFailed(
                 translation_domain=DOMAIN,
@@ -231,6 +253,10 @@ class WripliDataUpdateCoordinator(DataUpdateCoordinator[dict[str, WripliDevice]]
                 translation_domain=DOMAIN,
                 translation_key="update_failed",
             ) from exception
+        self._reached_at = started
+        for mac, reading in self._live_readings.items():
+            if self._zero_run_believed(mac):
+                self._live_readings[mac] = replace(reading, capacity_remaining=0.0)
         devices = self._with_live_values(devices, dt_util.utcnow())
         for mac, device in devices.items():
             believed = self._water_usage.believed(
