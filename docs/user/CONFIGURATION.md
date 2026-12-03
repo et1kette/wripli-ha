@@ -79,7 +79,9 @@ minute, and shows each report as it arrives.
 While that connection is down — the system is offline, for example — both show as unknown rather than the values the
 portal last stored, which can be hours out of date; the integration keeps reconnecting, and the log says so once.
 The system now and then reports a capacity of 0 for a single report; **Capacity remaining** shows 0 only once three
-reports in a row say so, about 10–15 seconds, and keeps the previous value until then.
+reports in a row say so, about 10–15 seconds, and keeps the previous value until then. While the portal cannot reach
+the system it relays a placeholder 0 every few seconds; those reports never count, and the entities show as
+unavailable instead.
 
 **Water used today** is the sum of the portal's hourly usage table, which publishes each hour about 15–20 minutes after
 it ends. Until 00:45 the sensor keeps showing yesterday's total, so the last hour before midnight is not lost; it then

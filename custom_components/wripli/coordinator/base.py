@@ -150,23 +150,26 @@ class WripliDataUpdateCoordinator(DataUpdateCoordinator[dict[str, WripliDevice]]
 
     def _believed_capacity(self, mac: str, capacity: float, previous: _LiveReading | None) -> float | None:
         """
-        Hold a reported capacity of 0 back until ZERO_CAPACITY_REPORTS reports in a row say so.
+        Hold a reported capacity of 0 back until ZERO_CAPACITY_REPORTS reports in a row say so, with the device in reach.
 
         Devices now and then report 0 for a single report between normal values. A real 0 — a regeneration is due —
-        lasts, so it shows a few reports later; until then the device's last believed capacity stays.
+        lasts, so it shows a few reports later; until then the device's last believed capacity stays. While the last
+        update failed, the device is out of reach and the portal relays a placeholder 0 every few seconds, so those
+        reports never count.
 
         Returns:
             The capacity Home Assistant should show; None when a 0 is not believed yet and no recent reading came
             before it.
 
         """
-        if capacity != 0 or previous is None:
+        if capacity != 0 or previous is None or not self.last_update_success:
             self._zero_capacity_reports.pop(mac, None)
         if capacity != 0:
             return capacity
-        zeros = self._zero_capacity_reports[mac] = self._zero_capacity_reports.get(mac, 0) + 1
-        if zeros >= ZERO_CAPACITY_REPORTS:
-            return capacity
+        if self.last_update_success:
+            zeros = self._zero_capacity_reports[mac] = self._zero_capacity_reports.get(mac, 0) + 1
+            if zeros >= ZERO_CAPACITY_REPORTS:
+                return capacity
         return previous.capacity_remaining if previous else None
 
     def _with_live_values(self, devices: dict[str, WripliDevice], now: datetime) -> dict[str, WripliDevice]:

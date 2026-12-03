@@ -359,6 +359,30 @@ async def test_capacity_of_zero_needs_three_reports_in_a_row(
     assert hass.states.get(FLOW).state == "0.0"
 
 
+async def test_zeros_while_the_device_is_out_of_reach_never_count(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    mock_portal: Callable[..., None],
+    config_entry: MockConfigEntry,
+    live_stream: Callable[..., str],
+) -> None:
+    """After a failed update the portal relays a placeholder 0; only zeros once the device is back in reach count."""
+    aioclient_mock.get(f"{BASE_URL}{CONNECT_PATH}", text=live_stream(_report(MAC, 0.0, 222, -57)))
+    mock_portal()
+    await _setup(hass, config_entry)
+    coordinator = config_entry.runtime_data.coordinator
+    report = coordinator._async_live_report  # noqa: SLF001 - no failed update can be timed between streamed reports
+    placeholder = {MAC: WripliLiveValues(current_flow=0.0, capacity_remaining=0)}
+
+    coordinator.last_update_success = False
+    for _ in range(3):
+        report(placeholder)
+    coordinator.last_update_success = True
+    report(placeholder)
+
+    assert hass.states.get(CAPACITY).state == "222.0"
+
+
 def test_live_report_is_read_by_mac_in_upper_case() -> None:
     """The report's MAC is matched in upper case, and the method name the way SignalR clients compare it."""
     assert parse_live_values(_report("aabbccddeeff", 0.3, 226, -57, method="updatevalveinfo")) == {
