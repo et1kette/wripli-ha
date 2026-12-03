@@ -18,7 +18,7 @@ decision below — read it before changing how the client signs in or which page
   surrounding text.
 - **A device out of reach fails the whole update.** Vacation status and the WiFi network are asked of the device
   itself; when either fails, the dashboard and live values are the portal's leftovers, not readings. Only the hourly
-  table goes through `_optional`, because it lags hours behind a device in reach. A new per-device request is required
+  table goes through `_hourly_usage_if_delivered`, because it lags hours behind a device in reach. A new per-device request is required
   unless it is known to lag the same way.
 - **Never follow redirects** (`allow_redirects=False`). A redirect to `/Account/Login` is the only reliable sign that
   the session expired; `_request` signs in once more and repeats the request.

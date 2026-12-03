@@ -7,7 +7,7 @@ session is answered with a redirect to the login page, which is how an expired s
 """
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import date
 from http import HTTPStatus
@@ -92,7 +92,7 @@ class WripliApiClient:
         self._logged_in = False
         self._first_mac: str | None = None
         self._login_lock = asyncio.Lock()
-        self._warned_missing: set[tuple[str, str]] = set()
+        self._hourly_usage_missing: set[str] = set()
         self._live = WripliLiveConnection(
             session, BASE_URL, request=self._request, request_json=self._request_json, send=self._send
         )
@@ -193,7 +193,7 @@ class WripliApiClient:
         on_vacation, ssid, hourly_usage = await asyncio.gather(
             self._on_vacation(params),
             self._ssid(params),
-            self._optional(mac, "Water used today", self._hourly_usage(params, usage_date)),
+            self._hourly_usage_if_delivered(mac, params, usage_date),
         )
         water_used = sum(hourly_usage) if hourly_usage is not None else None
         if water_used is not None and device.tile_water_used_today != water_used:
@@ -212,32 +212,34 @@ class WripliApiClient:
             hourly_usage=hourly_usage,
         )
 
-    async def _optional[T](self, mac: str, what: str, request: Awaitable[T]) -> T | None:
+    async def _hourly_usage_if_delivered(
+        self, mac: str, params: dict[str, str], usage_date: date
+    ) -> tuple[float, ...] | None:
         """
-        Await a request whose failure leaves only one value unknown; warn once while it fails, and say when it is back.
+        Read the hourly usage table, leaving the water used unknown when the portal does not deliver it.
+
+        Warns once while the table fails, and says when it is back.
 
         Returns:
-            The request's result, or None when the portal did not deliver it.
+            One value per hour, midnight first; None when the portal did not deliver the table.
 
         Raises:
             WripliApiClientRateLimitError: If the portal asks for fewer requests; the whole update has to wait.
 
         """
-        key = (mac, what)
         try:
-            result = await request
+            result = await self._hourly_usage(params, usage_date)
         except WripliApiClientRateLimitError:
             raise
         except WripliApiClientCommunicationError as exception:
-            if key not in self._warned_missing:
-                self._warned_missing.add(key)
-                _LOGGER.warning("%s is unknown until the portal delivers it: %s", what, exception)
+            if mac not in self._hourly_usage_missing:
+                self._hourly_usage_missing.add(mac)
+                _LOGGER.warning("Water used today is unknown until the portal delivers it: %s", exception)
             return None
-        else:
-            if key in self._warned_missing:
-                self._warned_missing.discard(key)
-                _LOGGER.info("%s can be read again", what)
-            return result
+        if mac in self._hourly_usage_missing:
+            self._hourly_usage_missing.discard(mac)
+            _LOGGER.info("Water used today can be read again")
+        return result
 
     async def _on_vacation(self, params: dict[str, str]) -> bool:
         """

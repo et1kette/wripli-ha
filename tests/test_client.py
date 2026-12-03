@@ -25,7 +25,7 @@ from custom_components.wripli.api.parser import HOURS_PER_DAY, parse_hourly_usag
 from custom_components.wripli.const import DOMAIN
 from custom_components.wripli.service_actions import SERVICE_REFRESH_DATA
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
-from homeassistant.const import ATTR_CONFIG_ENTRY_ID, STATE_UNKNOWN
+from homeassistant.const import ATTR_CONFIG_ENTRY_ID, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
@@ -305,6 +305,28 @@ async def test_device_out_of_reach_retries_setup(
     await _setup(hass, config_entry)
 
     assert config_entry.state is ConfigEntryState.SETUP_RETRY
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+async def test_device_going_out_of_reach_makes_every_value_unavailable(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    mock_portal: Callable[..., None],
+    config_entry: MockConfigEntry,
+) -> None:
+    """Once the device stops answering, the dashboard's values go unavailable with the rest instead of staying stale."""
+    mock_portal()
+    await _setup(hass, config_entry)
+
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(VACATION_URL, exc=TimeoutError())
+    mock_portal()
+    await hass.services.async_call(
+        DOMAIN, SERVICE_REFRESH_DATA, {ATTR_CONFIG_ENTRY_ID: config_entry.entry_id}, blocking=True
+    )
+
+    for entity_id in ("sensor.test_house_days_until_regeneration", "switch.test_house_vacation_mode", ENTITY_ID):
+        assert hass.states.get(entity_id).state == STATE_UNAVAILABLE
 
 
 async def test_rate_limited_device_detail_retries_setup(
