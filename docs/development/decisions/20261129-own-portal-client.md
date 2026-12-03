@@ -1,7 +1,7 @@
 ---
 id: 20261129-own-portal-client
-status: accepted
-rule: .agents/instructions/wripli.api.instructions.md
+status: superseded
+superseded-by: 20261203-dashboard-only-required
 ---
 
 # Read the Wripli web portal with an own client, polling every five minutes

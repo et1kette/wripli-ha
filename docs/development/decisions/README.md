@@ -7,11 +7,13 @@ How to write one: the `blueprint-decisions` skill, `references/decision-records.
 
 ## In force
 
-| Record                                                            | Decision                                                                    | Rule                                              |
-| ----------------------------------------------------------------- | --------------------------------------------------------------------------- | ------------------------------------------------- |
-| [20261201-live-connection-push](20261201-live-connection-push.md) | Take current flow and capacity from the portal's live connection, kept open | `.agents/instructions/wripli.api.instructions.md` |
-| [20261129-own-portal-client](20261129-own-portal-client.md)       | Read the Wripli web portal with an own client, polling every five minutes   | `.agents/instructions/wripli.api.instructions.md` |
+| Record                                                                  | Decision                                                                    | Rule                                              |
+| ----------------------------------------------------------------------- | --------------------------------------------------------------------------- | ------------------------------------------------- |
+| [20261203-dashboard-only-required](20261203-dashboard-only-required.md) | Read the Wripli web portal with an own client, requiring only the dashboard | `.agents/instructions/wripli.api.instructions.md` |
+| [20261201-live-connection-push](20261201-live-connection-push.md)       | Take current flow and capacity from the portal's live connection, kept open | `.agents/instructions/wripli.api.instructions.md` |
 
 ## History
 
-None yet.
+| Record                                                      | Decision                                                                  | Status     | Superseded by                                                           |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------- | ---------- | ----------------------------------------------------------------------- |
+| [20261129-own-portal-client](20261129-own-portal-client.md) | Read the Wripli web portal with an own client, polling every five minutes | superseded | [20261203-dashboard-only-required](20261203-dashboard-only-required.md) |
