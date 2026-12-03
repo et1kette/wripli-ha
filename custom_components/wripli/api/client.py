@@ -167,9 +167,10 @@ class WripliApiClient:
         The water used is the sum of the hourly usage table, not the dashboard's "used today" tile: for about fifteen
         minutes after 8am the tile shows the total of an earlier day, which Home Assistant would count as real use.
 
-        Only the dashboard is required. Vacation mode, the WiFi network and the hourly table are asked of the device
-        through the portal and can hang for minutes while the dashboard still answers; each one the portal does not
-        deliver is left unknown.
+        Vacation mode and the WiFi network are asked of the device through the portal: when either fails, the device is
+        out of reach and the dashboard and live values are only the portal's leftovers, so the whole update fails. The
+        hourly table lags behind a device in reach for hours, so a table the portal does not deliver only leaves the
+        water used unknown.
 
         Args:
             mac: The device's MAC address as the portal writes it.
@@ -178,8 +179,11 @@ class WripliApiClient:
             page: The device's dashboard page when it was already fetched.
 
         Returns:
-            The device as the dashboard shows it, with the water used taken from the hourly table; vacation mode, the
-            WiFi network and the water used are None when the portal did not deliver them.
+            The device as the dashboard shows it, with the water used taken from the hourly table; the water used is
+            None when the portal did not deliver that table.
+
+        Raises:
+            WripliApiClientCommunicationError: If the portal does not deliver vacation mode or the WiFi network.
 
         """
         params = {"macAddress": mac}
@@ -187,8 +191,8 @@ class WripliApiClient:
             page = await self._request(hdrs.METH_GET, DASHBOARD_PATH, params=params, timeout=DASHBOARD_TIMEOUT)
         device = parse_dashboard(page, mac, name)
         on_vacation, ssid, hourly_usage = await asyncio.gather(
-            self._optional(mac, "Vacation mode", self._on_vacation(params)),
-            self._optional(mac, "The WiFi network", self._ssid(params)),
+            self._on_vacation(params),
+            self._ssid(params),
             self._optional(mac, "Water used today", self._hourly_usage(params, usage_date)),
         )
         water_used = sum(hourly_usage) if hourly_usage is not None else None

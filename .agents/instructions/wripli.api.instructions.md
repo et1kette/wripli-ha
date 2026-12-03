@@ -16,9 +16,10 @@ decision below — read it before changing how the client signs in or which page
 - **Read values by the element ids the portal's own scripts use**, in `api/parser.py` only. When a value cannot be
   found, return `None` for that field; when none of them can, raise `WripliApiClientParseError`. Never guess a value from
   surrounding text.
-- **Only the dashboard page is required.** Vacation status, the WiFi network and the hourly table are asked of the
-  device through the portal and can hang for minutes while the dashboard answers; each goes through `_optional`, which
-  leaves that one value unknown. A new per-device request does the same unless nothing works without it.
+- **A device out of reach fails the whole update.** Vacation status and the WiFi network are asked of the device
+  itself; when either fails, the dashboard and live values are the portal's leftovers, not readings. Only the hourly
+  table goes through `_optional`, because it lags hours behind a device in reach. A new per-device request is required
+  unless it is known to lag the same way.
 - **Never follow redirects** (`allow_redirects=False`). A redirect to `/Account/Login` is the only reliable sign that
   the session expired; `_request` signs in once more and repeats the request.
 - **Never send `X-Requested-With: XMLHttpRequest`.** With that header the portal answers an expired session with an
@@ -41,5 +42,5 @@ decision below — read it before changing how the client signs in or which page
 - **Test pages are written by hand.** A saved portal page holds the owner's name, address, phone number, email and
   MAC address; copy its structure into `tests/fixtures/` with made-up values, never the file itself.
 
-Source: docs/development/decisions/20261203-dashboard-only-required.md
+Source: docs/development/decisions/20261203-hourly-table-optional.md
 Source: docs/development/decisions/20261201-live-connection-push.md

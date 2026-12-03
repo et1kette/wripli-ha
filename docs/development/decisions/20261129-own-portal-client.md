@@ -1,7 +1,7 @@
 ---
 id: 20261129-own-portal-client
 status: superseded
-superseded-by: 20261203-dashboard-only-required
+superseded-by: 20261203-hourly-table-optional
 ---
 
 # Read the Wripli web portal with an own client, polling every five minutes

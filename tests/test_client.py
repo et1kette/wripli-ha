@@ -230,74 +230,46 @@ async def test_hourly_table_for_another_day_leaves_only_the_water_used_unknown(
     assert hass.states.get("sensor.test_house_days_until_regeneration").state == "11"
 
 
-@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 @pytest.mark.parametrize(
-    ("path", "answer", "entity_id"),
+    "answer",
     [
-        pytest.param(HOURLY_USAGE_PATH, {"status": HTTPStatus.INTERNAL_SERVER_ERROR}, ENTITY_ID, id="hourly_error"),
-        pytest.param(HOURLY_USAGE_PATH, {"exc": TimeoutError()}, ENTITY_ID, id="hourly_timeout"),
-        pytest.param(
-            VACATION_STATUS_PATH, {"exc": TimeoutError()}, "switch.test_house_vacation_mode", id="vacation_timeout"
-        ),
-        pytest.param(
-            VACATION_STATUS_PATH, {"json": {"other": 1}}, "switch.test_house_vacation_mode", id="vacation_no_flag"
-        ),
-        pytest.param(
-            VACATION_STATUS_PATH, {"text": "<html>"}, "switch.test_house_vacation_mode", id="vacation_no_json"
-        ),
-        pytest.param(SSID_PATH, {"exc": TimeoutError()}, "sensor.test_house_wifi_network", id="ssid_timeout"),
+        pytest.param({"status": HTTPStatus.INTERNAL_SERVER_ERROR}, id="error"),
+        pytest.param({"exc": TimeoutError()}, id="timeout"),
     ],
 )
-async def test_missing_device_detail_leaves_only_its_value_unknown(
+async def test_missing_hourly_table_leaves_only_the_water_used_unknown(
     hass: HomeAssistant,
     aioclient_mock: AiohttpClientMocker,
     mock_portal: Callable[..., None],
     config_entry: MockConfigEntry,
-    path: str,
     answer: dict[str, Any],
-    entity_id: str,
 ) -> None:
-    """A device detail the portal does not deliver leaves that value unknown, never the whole device unavailable."""
-    aioclient_mock.get(f"{BASE_URL}{path}", **answer)
+    """The hourly table lags for hours while the device is in reach, so its absence leaves only the water used unknown."""
+    aioclient_mock.get(HOURLY_URL, **answer)
     mock_portal()
     await _setup(hass, config_entry)
 
     assert config_entry.state is ConfigEntryState.LOADED
-    assert hass.states.get(entity_id).state == STATE_UNKNOWN
+    assert hass.states.get(ENTITY_ID).state == STATE_UNKNOWN
     assert hass.states.get("sensor.test_house_days_until_regeneration").state == "11"
 
 
-@pytest.mark.usefixtures("entity_registry_enabled_by_default")
-@pytest.mark.parametrize(
-    ("url", "what", "entity_id", "recovered"),
-    [
-        pytest.param(HOURLY_URL, "Water used today", ENTITY_ID, "44.0", id="hourly_table"),
-        pytest.param(VACATION_URL, "Vacation mode", "switch.test_house_vacation_mode", "off", id="vacation_status"),
-        pytest.param(
-            f"{BASE_URL}{SSID_PATH}", "The WiFi network", "sensor.test_house_wifi_network", "ExampleNet", id="ssid"
-        ),
-    ],
-)
-async def test_missing_device_detail_is_logged_once_and_its_return_too(
+async def test_missing_hourly_table_is_logged_once_and_its_return_too(
     hass: HomeAssistant,
     aioclient_mock: AiohttpClientMocker,
     mock_portal: Callable[..., None],
     config_entry: MockConfigEntry,
     caplog: pytest.LogCaptureFixture,
-    url: str,
-    what: str,
-    entity_id: str,
-    recovered: str,
 ) -> None:
-    """A detail that keeps failing warns once, not on every poll, and says when the portal delivers it again."""
-    aioclient_mock.get(url, exc=TimeoutError())
+    """A table that keeps failing warns once, not on every poll, and says when the portal delivers it again."""
+    aioclient_mock.get(HOURLY_URL, exc=TimeoutError())
     mock_portal()
     await _setup(hass, config_entry)
     await hass.services.async_call(
         DOMAIN, SERVICE_REFRESH_DATA, {ATTR_CONFIG_ENTRY_ID: config_entry.entry_id}, blocking=True
     )
 
-    assert caplog.text.count(f"{what} is unknown") == 1
+    assert caplog.text.count("Water used today is unknown") == 1
 
     aioclient_mock.clear_requests()
     mock_portal()
@@ -306,8 +278,33 @@ async def test_missing_device_detail_is_logged_once_and_its_return_too(
     )
     await hass.async_block_till_done()
 
-    assert f"{what} can be read again" in caplog.text
-    assert hass.states.get(entity_id).state == recovered
+    assert "Water used today can be read again" in caplog.text
+    assert hass.states.get(ENTITY_ID).state == "44.0"
+
+
+@pytest.mark.parametrize(
+    ("path", "answer"),
+    [
+        pytest.param(VACATION_STATUS_PATH, {"exc": TimeoutError()}, id="vacation_timeout"),
+        pytest.param(VACATION_STATUS_PATH, {"json": {"other": 1}}, id="vacation_no_flag"),
+        pytest.param(VACATION_STATUS_PATH, {"text": "<html>"}, id="vacation_no_json"),
+        pytest.param(SSID_PATH, {"exc": TimeoutError()}, id="ssid_timeout"),
+    ],
+)
+async def test_device_out_of_reach_retries_setup(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    mock_portal: Callable[..., None],
+    config_entry: MockConfigEntry,
+    path: str,
+    answer: dict[str, Any],
+) -> None:
+    """Without vacation mode or the WiFi network the device is out of reach, and the portal's other values are stale."""
+    aioclient_mock.get(f"{BASE_URL}{path}", **answer)
+    mock_portal()
+    await _setup(hass, config_entry)
+
+    assert config_entry.state is ConfigEntryState.SETUP_RETRY
 
 
 async def test_rate_limited_device_detail_retries_setup(
