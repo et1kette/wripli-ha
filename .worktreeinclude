@@ -1,3 +1,4 @@
 .devcontainer/.env.local
 mise.local.toml
 requirements.local.txt
+.claude/settings.local.json
