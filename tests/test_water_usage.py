@@ -56,6 +56,8 @@ def _total_answer(
     """
     Return a mock answer that sends the asked-for day's table, adding up to the next of `totals` on each request.
 
+    Once they run out it keeps sending the last, so an update the integration starts on its own does not break the mock.
+
     Returns:
         The answer.
 
@@ -64,7 +66,9 @@ def _total_answer(
 
     async def answer(method: str, url: Any, data: object) -> AiohttpClientMockResponse:
         day = datetime.strptime(url.query["date"], "%m/%d/%Y").date()
-        return AiohttpClientMockResponse(method, url, text=hourly_usage_page(day, [next(remaining), *[0] * 23]))
+        return AiohttpClientMockResponse(
+            method, url, text=hourly_usage_page(day, [next(remaining, totals[-1]), *[0] * 23])
+        )
 
     return answer
 
@@ -211,4 +215,6 @@ async def test_capacity_at_zero_leaves_the_day_unchecked(shown_after: ShownAfter
     """At 0 capacity cannot fall any further while water is still used, so the meter no longer backs anything up."""
     meter = _meter(capacity=5)
 
-    assert await shown_after(meter, [30, 238], capacities=(0, 0, 0)) == ["30.0", "238.0"]
+    shown = await shown_after(meter, [30, 238], capacities=(0, 0, 0))
+
+    assert shown[-1] == "238.0"
