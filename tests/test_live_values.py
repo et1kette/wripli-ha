@@ -9,10 +9,10 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from freezegun.api import FrozenDateTimeFactory
 import pytest
-from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
+from pytest_homeassistant.common import MockConfigEntry, async_capture_events, async_fire_time_changed
 from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
 
-from custom_components.wripli.api.client import BASE_URL, DASHBOARD_PATH, LOGIN_PATH
+from custom_components.wripli.api.client import BASE_URL, DASHBOARD_PATH, LOGIN_PATH, VACATION_STATUS_PATH
 from custom_components.wripli.api.live import (
     ABORT_PATH,
     CHECK_IN_INTERVAL,
@@ -24,9 +24,11 @@ from custom_components.wripli.api.live import (
     _ConnectionEndedError,
 )
 from custom_components.wripli.api.parser import WripliLiveValues, parse_live_values
+from custom_components.wripli.const import DOMAIN
 from custom_components.wripli.coordinator.base import LIVE_REPORT_MAX_AGE, UPDATE_INTERVAL
+from custom_components.wripli.service_actions import SERVICE_REFRESH_DATA
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntryState
-from homeassistant.const import STATE_UNKNOWN
+from homeassistant.const import ATTR_CONFIG_ENTRY_ID, EVENT_STATE_CHANGED, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
 
 pytestmark = pytest.mark.usefixtures("live_connection", "short_first_report_wait")
@@ -357,6 +359,72 @@ async def test_capacity_of_zero_needs_three_reports_in_a_row(
 
     assert hass.states.get(CAPACITY).state == shown
     assert hass.states.get(FLOW).state == "0.0"
+
+
+async def test_zeros_while_the_device_is_out_of_reach_never_count(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    mock_portal: Callable[..., None],
+    config_entry: MockConfigEntry,
+    live_stream: Callable[..., str],
+) -> None:
+    """After a failed update the portal relays a placeholder 0; however many arrive, the last real capacity stays."""
+    with NO_RECONNECT_DELAY:
+        aioclient_mock.get(f"{BASE_URL}{CONNECT_PATH}", text=live_stream(_report(MAC, 0.0, 222, -57)))
+        mock_portal()
+        await _setup(hass, config_entry)
+
+        aioclient_mock.clear_requests()
+        aioclient_mock.get(f"{BASE_URL}{VACATION_STATUS_PATH}", exc=TimeoutError())
+        aioclient_mock.get(f"{BASE_URL}{CONNECT_PATH}", text=live_stream("{}"))
+        mock_portal()
+        await _refresh(hass, config_entry)
+
+        aioclient_mock.clear_requests()
+        aioclient_mock.get(f"{BASE_URL}{VACATION_STATUS_PATH}", exc=TimeoutError())
+        aioclient_mock.get(f"{BASE_URL}{CONNECT_PATH}", text=live_stream(*[_report(MAC, 0.0, 0, -51)] * 3))
+        mock_portal()
+        await _let_the_connection_run(hass)
+
+        assert hass.states.get(CAPACITY).state == STATE_UNAVAILABLE
+
+        aioclient_mock.clear_requests()
+        aioclient_mock.get(f"{BASE_URL}{CONNECT_PATH}", text=live_stream("{}"))
+        mock_portal()
+        await _let_the_connection_run(hass)
+        await _refresh(hass, config_entry)
+
+    assert hass.states.get(CAPACITY).state == "222.0"
+
+
+async def test_zeros_after_the_device_drops_between_updates_are_never_shown(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    mock_portal: Callable[..., None],
+    config_entry: MockConfigEntry,
+    live_stream: Callable[..., str],
+) -> None:
+    """The first 0 asks for an update; when that finds the device out of reach, no 0 ever reaches the history."""
+    with NO_RECONNECT_DELAY:
+        aioclient_mock.get(f"{BASE_URL}{CONNECT_PATH}", text=live_stream(_report(MAC, 0.0, 222, -57)))
+        mock_portal()
+        await _setup(hass, config_entry)
+        shown = async_capture_events(hass, EVENT_STATE_CHANGED)
+
+        aioclient_mock.clear_requests()
+        aioclient_mock.get(f"{BASE_URL}{VACATION_STATUS_PATH}", exc=TimeoutError())
+        aioclient_mock.get(f"{BASE_URL}{CONNECT_PATH}", text=live_stream(*[_report(MAC, 0.0, 0, -51)] * 3))
+        mock_portal()
+        await _let_the_connection_run(hass)
+
+    assert hass.states.get(CAPACITY).state == STATE_UNAVAILABLE
+    assert "0.0" not in {event.data["new_state"].state for event in shown if event.data["entity_id"] == CAPACITY}
+
+
+async def _refresh(hass: HomeAssistant, config_entry: MockConfigEntry) -> None:
+    await hass.services.async_call(
+        DOMAIN, SERVICE_REFRESH_DATA, {ATTR_CONFIG_ENTRY_ID: config_entry.entry_id}, blocking=True
+    )
 
 
 def test_live_report_is_read_by_mac_in_upper_case() -> None:
