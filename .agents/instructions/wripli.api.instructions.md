@@ -1,10 +1,12 @@
 ---
 name: "Wripli portal client"
 description: "How the client talks to wripli.com, and the traps found while reading the portal"
-applyTo: "custom_components/wripli/api/**, tests/test_client.py, tests/fixtures/**"
+applyTo: "custom_components/wripli/api/**, custom_components/wripli/coordinator/water_usage.py, tests/test_client.py, tests/test_water_usage.py, tests/fixtures/**"
 paths:
   - "custom_components/wripli/api/**"
+  - "custom_components/wripli/coordinator/water_usage.py"
   - "tests/test_client.py"
+  - "tests/test_water_usage.py"
   - "tests/fixtures/**"
 ---
 
@@ -32,6 +34,10 @@ decision below — read it before changing how the client signs in or which page
 - **Water used comes from the hourly usage table, never the dashboard's "used today" tile.** For about fifteen minutes
   after 8am the tile shows the total of an earlier day, and a `total_increasing` sensor counts that jump and the fall
   back as real use. The table carries its date in its element id; a table for another day is a parse error.
+- **The table's total reaches the sensor only as far as capacity remaining backs it up.** The table itself sometimes
+  claims water nobody used, so `coordinator/water_usage.py` sums the capacity falls since local midnight and holds a
+  total above that, or below the value shown, until they agree. Hours can arrive hours late, so the meter counts from
+  midnight rather than from the last accepted value, and it is saved across restarts.
 - **Current flow and capacity come from the live connection, not the dashboard's tiles.** The page renders both from
   the device's last report, hours old at times. `api/live.py` keeps the portal's SignalR 2 hub open and sends
   `CheckIn` every minute, as the portal's page script does; after a single `CheckIn` the device pushes

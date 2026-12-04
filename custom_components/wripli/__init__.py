@@ -15,6 +15,7 @@ from homeassistant.loader import async_get_loaded_integration
 from .api import WripliApiClient
 from .const import DOMAIN
 from .coordinator import WripliDataUpdateCoordinator
+from .coordinator.water_usage import water_usage_store
 from .data import WripliData
 from .service_actions import async_setup_services
 
@@ -79,3 +80,11 @@ async def async_unload_entry(
 ) -> None:
     """Unload a config entry."""
     await hass.config_entries.async_unload_platforms_or_raise(entry, PLATFORMS)
+
+
+async def async_remove_entry(
+    hass: HomeAssistant,
+    entry: WripliConfigEntry,
+) -> None:
+    """Delete the water usage meters a removed config entry kept."""
+    await water_usage_store(hass, entry.entry_id).async_remove()
