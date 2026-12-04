@@ -79,7 +79,7 @@ push listener can be added as separate modules once they are needed — each sta
 **Directory:** `api/`
 
 Wripli has no public API, so the client reads the `wripli.com` web portal the way a browser does
-([decision record](decisions/20261129-own-portal-client.md)):
+([decision record](decisions/20261203-hourly-table-optional.md)):
 
 - Signs in through the portal's login form and keeps the session in the cookie jar of a session
   of its own per config entry
@@ -90,6 +90,8 @@ Wripli has no public API, so the client reads the `wripli.com` web portal the wa
 - Sends commands as the same form posts the portal's buttons send
 - Translates failures into its own exceptions; a page that lost its expected shape raises
   `WripliApiClientParseError` rather than producing a wrong value
+- Fails the whole update when vacation mode or the WiFi network cannot be read, since the device
+  is then out of reach; a missing hourly table leaves only the water used unknown
 
 **Key class:** `WripliApiClient`
 

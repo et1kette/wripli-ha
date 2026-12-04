@@ -43,6 +43,8 @@ MANUAL_REGEN_PATH = "/Editor/ManualRegen"
 SILENCE_ALARMS_PATH = "/Editor/SilenceAlarms"
 
 REQUEST_TIMEOUT = 20
+# The dashboard renders every device server-side and has taken close to 40 seconds; nothing else works without it.
+DASHBOARD_TIMEOUT = 60
 DEFAULT_RETRY_AFTER = 60
 
 
@@ -90,7 +92,7 @@ class WripliApiClient:
         self._logged_in = False
         self._first_mac: str | None = None
         self._login_lock = asyncio.Lock()
-        self._unreadable_hourly_usage: set[str] = set()
+        self._hourly_usage_missing: set[str] = set()
         self._live = WripliLiveConnection(
             session, BASE_URL, request=self._request, request_json=self._request_json, send=self._send
         )
@@ -143,7 +145,7 @@ class WripliApiClient:
         """
         # Every dashboard page lists all devices, so asking for a known one saves fetching the slow page twice.
         params = {"macAddress": self._first_mac} if self._first_mac else None
-        page = await self._request(hdrs.METH_GET, DASHBOARD_PATH, params=params)
+        page = await self._request(hdrs.METH_GET, DASHBOARD_PATH, params=params, timeout=DASHBOARD_TIMEOUT)
         devices = parse_devices(page)
         result = {
             mac: await self.async_get_device(mac, name, usage_date, page if mac == self._first_mac else None)
@@ -165,6 +167,11 @@ class WripliApiClient:
         The water used is the sum of the hourly usage table, not the dashboard's "used today" tile: for about fifteen
         minutes after 8am the tile shows the total of an earlier day, which Home Assistant would count as real use.
 
+        Vacation mode and the WiFi network are asked of the device through the portal: when either fails, the device is
+        out of reach and the dashboard and live values are only the portal's leftovers, so the whole update fails. The
+        hourly table lags behind a device in reach for hours, so a table the portal does not deliver only leaves the
+        water used unknown.
+
         Args:
             mac: The device's MAC address as the portal writes it.
             name: The device's name.
@@ -172,44 +179,24 @@ class WripliApiClient:
             page: The device's dashboard page when it was already fetched.
 
         Returns:
-            The device as the dashboard shows it, with the water used taken from the hourly table; None when that table
-            is not the one for `usage_date` or misses an hour.
+            The device as the dashboard shows it, with the water used taken from the hourly table; the water used is
+            None when the portal did not deliver that table.
 
         Raises:
-            WripliApiClientCommunicationError: If the vacation status is not the JSON the portal normally sends.
+            WripliApiClientCommunicationError: If the portal does not deliver vacation mode or the WiFi network.
 
         """
         params = {"macAddress": mac}
         if page is None:
-            page = await self._request(hdrs.METH_GET, DASHBOARD_PATH, params=params)
+            page = await self._request(hdrs.METH_GET, DASHBOARD_PATH, params=params, timeout=DASHBOARD_TIMEOUT)
         device = parse_dashboard(page, mac, name)
-        vacation, ssid, hourly_page = await asyncio.gather(
-            self._request_json(hdrs.METH_GET, VACATION_STATUS_PATH, params=params),
-            self._request(hdrs.METH_GET, SSID_PATH, params=params),
-            self._request(
-                hdrs.METH_GET,
-                HOURLY_USAGE_PATH,
-                params={**params, "date": f"{usage_date.month}/{usage_date.day}/{usage_date.year}"},
-            ),
+        on_vacation, ssid, hourly_usage = await asyncio.gather(
+            self._on_vacation(params),
+            self._ssid(params),
+            self._hourly_usage_if_delivered(mac, params, usage_date),
         )
-        ssid = ssid.strip()
-        if not isinstance(vacation.get("onVacation"), bool):
-            msg = "The vacation status has no onVacation flag"
-            raise WripliApiClientCommunicationError(msg)
-
-        try:
-            hourly_usage = parse_hourly_usage(hourly_page, usage_date)
-        except WripliApiClientParseError as exception:
-            # Only the water used is unknown then; the other values on the page are still right.
-            if mac not in self._unreadable_hourly_usage:
-                self._unreadable_hourly_usage.add(mac)
-                _LOGGER.warning("Water used today is unknown until the hourly usage table can be read: %s", exception)
-            return replace(device, on_vacation=vacation["onVacation"], ssid=ssid or None, usage_date=usage_date)
-        if mac in self._unreadable_hourly_usage:
-            self._unreadable_hourly_usage.discard(mac)
-            _LOGGER.info("The hourly usage table can be read again")
-        water_used = sum(hourly_usage)
-        if device.tile_water_used_today != water_used:
+        water_used = sum(hourly_usage) if hourly_usage is not None else None
+        if water_used is not None and device.tile_water_used_today != water_used:
             _LOGGER.debug(
                 "The dashboard tile shows %s gallons used today, the hourly table for %s adds up to %s; using the table",
                 device.tile_water_used_today,
@@ -218,12 +205,83 @@ class WripliApiClient:
             )
         return replace(
             device,
-            on_vacation=vacation["onVacation"],
-            ssid=ssid or None,
+            on_vacation=on_vacation,
+            ssid=ssid,
             water_used_today=water_used,
             usage_date=usage_date,
             hourly_usage=hourly_usage,
         )
+
+    async def _hourly_usage_if_delivered(
+        self, mac: str, params: dict[str, str], usage_date: date
+    ) -> tuple[float, ...] | None:
+        """
+        Read the hourly usage table, leaving the water used unknown when the portal does not deliver it.
+
+        Warns once while the table fails, and says when it is back.
+
+        Returns:
+            One value per hour, midnight first; None when the portal did not deliver the table.
+
+        Raises:
+            WripliApiClientRateLimitError: If the portal asks for fewer requests; the whole update has to wait.
+
+        """
+        try:
+            result = await self._hourly_usage(params, usage_date)
+        except WripliApiClientRateLimitError:
+            raise
+        except WripliApiClientCommunicationError as exception:
+            if mac not in self._hourly_usage_missing:
+                self._hourly_usage_missing.add(mac)
+                _LOGGER.warning("Water used today is unknown until the portal delivers it: %s", exception)
+            return None
+        if mac in self._hourly_usage_missing:
+            self._hourly_usage_missing.discard(mac)
+            _LOGGER.info("Water used today can be read again")
+        return result
+
+    async def _on_vacation(self, params: dict[str, str]) -> bool:
+        """
+        Read whether vacation mode is on.
+
+        Returns:
+            The portal's onVacation flag.
+
+        Raises:
+            WripliApiClientParseError: If the answer holds no onVacation flag.
+
+        """
+        vacation = await self._request_json(hdrs.METH_GET, VACATION_STATUS_PATH, params=params)
+        if not isinstance(on_vacation := vacation.get("onVacation"), bool):
+            msg = "The vacation status has no onVacation flag"
+            raise WripliApiClientParseError(msg)
+        return on_vacation
+
+    async def _ssid(self, params: dict[str, str]) -> str | None:
+        """
+        Read the name of the WiFi network the device is connected to.
+
+        Returns:
+            The network's name, or None when the portal sends an empty one.
+
+        """
+        return (await self._request(hdrs.METH_GET, SSID_PATH, params=params)).strip() or None
+
+    async def _hourly_usage(self, params: dict[str, str], usage_date: date) -> tuple[float, ...]:
+        """
+        Read the gallons used in each hour of `usage_date`.
+
+        Returns:
+            One value per hour, midnight first.
+
+        """
+        page = await self._request(
+            hdrs.METH_GET,
+            HOURLY_USAGE_PATH,
+            params={**params, "date": f"{usage_date.month}/{usage_date.day}/{usage_date.year}"},
+        )
+        return parse_hourly_usage(page, usage_date)
 
     async def async_set_vacation(self, mac: str, *, on_vacation: bool) -> None:
         """
@@ -315,7 +373,9 @@ class WripliApiClient:
             raise WripliApiClientCommunicationError(msg)
         return text
 
-    async def _send(self, method: str, path: str, **kwargs: Any) -> tuple[int, str, aiohttp.ClientResponse]:
+    async def _send(
+        self, method: str, path: str, *, timeout: float = REQUEST_TIMEOUT, **kwargs: Any
+    ) -> tuple[int, str, aiohttp.ClientResponse]:
         """
         Perform a request without following redirects and translate transport errors into client exceptions.
 
@@ -329,7 +389,7 @@ class WripliApiClient:
         """
         try:
             async with (
-                asyncio.timeout(REQUEST_TIMEOUT),
+                asyncio.timeout(timeout),
                 self._session.request(method, f"{BASE_URL}{path}", allow_redirects=False, **kwargs) as response,
             ):
                 if response.status == HTTPStatus.TOO_MANY_REQUESTS:
